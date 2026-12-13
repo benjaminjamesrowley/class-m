@@ -1,0 +1,200 @@
+{% extends "global.njk" %}
+
+{% block body %}
+<div
+  id="starfield-app"
+  class="starfield-app"
+  data-initial-story="{{ initialStorySlug or '' }}"
+  data-initial-genre="{{ initialGenreSlug or '' }}"
+  data-initial-venue="{{ initialVenueSlug or '' }}"
+  data-initial-author="{{ initialAuthorId or '' }}"
+>
+  <!-- 3D Infinite Vector Starfield Canvas -->
+  <canvas id="starfield-canvas" class="starfield-canvas" aria-label="Interactive 3D starfield of rejected stories"></canvas>
+
+  <!-- Top Arcade HUD Bar -->
+  <header class="hud-top">
+    <div class="hud-brand">
+      <a href="/" class="brand-logo" id="brand-reset">
+        <span class="brand-glyph" aria-hidden="true">✦</span>
+        <span class="brand-name">{{ site.name }}</span>
+      </a>
+      <span class="brand-sub">RED DWARF LITERARY ARCHIVE</span>
+    </div>
+
+    <nav class="hud-nav" aria-label="Primary navigation">
+      <button type="button" class="hud-btn" id="constellations-toggle" aria-expanded="false" aria-controls="constellations-drawer">
+        CONSTELLATIONS
+      </button>
+      <button type="button" class="hud-btn" id="random-star-btn" title="Jump to a random star">
+        WARP RANDOM
+      </button>
+      <a href="/submit/" class="hud-btn hud-btn--accent">SUBMIT (${{ site.submissionFeeUsd }})</a>
+      <a href="/about/" class="hud-btn">ABOUT</a>
+    </nav>
+  </header>
+
+  <!-- Active Constellation Banner -->
+  <div id="constellation-banner" class="constellation-banner" hidden>
+    <div class="constellation-banner-info">
+      <span class="constellation-tag">CONSTELLATION LOCKED</span>
+      <strong id="constellation-title"></strong>
+      <span id="constellation-count" class="constellation-count"></span>
+    </div>
+    <div class="constellation-banner-actions">
+      <button type="button" class="hud-btn hud-btn--small" id="constellation-share-btn">COPY LINK</button>
+      <button type="button" class="hud-btn hud-btn--small" id="constellation-clear-btn">CLEAR ×</button>
+    </div>
+  </div>
+
+  <!-- Constellations / Filter Drawer -->
+  <aside id="constellations-drawer" class="constellations-drawer" hidden aria-label="Filter stars into constellations">
+    <div class="drawer-header">
+      <h2>CONSTELLATION SCANNER</h2>
+      <button type="button" class="icon-btn" id="drawer-close-btn" aria-label="Close constellations panel">×</button>
+    </div>
+
+    <div class="drawer-section">
+      <label for="star-search-input" class="drawer-label">SEARCH SKY</label>
+      <input
+        id="star-search-input"
+        type="search"
+        class="retro-input"
+        placeholder="Title, author, or journal..."
+        autocomplete="off"
+      >
+      <ul id="star-search-results" class="search-results" hidden></ul>
+    </div>
+
+    <div class="drawer-section">
+      <div class="drawer-label">GENRE CONSTELLATIONS</div>
+      <div id="genre-filter-list" class="chip-grid"></div>
+    </div>
+
+    <div class="drawer-section">
+      <div class="drawer-label">REJECTED BY</div>
+      <input
+        id="venue-filter-search"
+        type="search"
+        class="retro-input retro-input--sm"
+        placeholder="Filter journals..."
+        autocomplete="off"
+      >
+      <div id="venue-filter-list" class="chip-grid chip-grid--scroll"></div>
+    </div>
+
+    <div class="drawer-section">
+      <div class="drawer-label">AUTHORS</div>
+      <div id="author-filter-list" class="chip-grid"></div>
+    </div>
+  </aside>
+
+  <!-- Bottom Telemetry & Controls HUD -->
+  <footer class="hud-bottom">
+    <div class="hud-telemetry" id="hud-telemetry">
+      <span>SECTOR <strong id="coord-x">000</strong>:<strong id="coord-y">000</strong>:<strong id="coord-z">000</strong></span>
+      <span class="hud-sep">|</span>
+      <span>STARS <strong id="star-count">{{ collections.stories.length }}</strong></span>
+    </div>
+
+    <div class="hud-controls-hint">
+      <span>DRAG / ARROWS: PAN</span>
+      <span class="hud-sep">·</span>
+      <span>SCROLL / PINCH / +/-: ZOOM Z</span>
+      <span class="hud-sep">·</span>
+      <span>CLICK STAR: READ</span>
+    </div>
+
+    <div class="hud-zoom-controls">
+      <button type="button" class="hud-btn hud-btn--small" id="zoom-out-btn" aria-label="Zoom out">−</button>
+      <button type="button" class="hud-btn hud-btn--small" id="zoom-in-btn" aria-label="Zoom in">+</button>
+    </div>
+  </footer>
+
+  <!-- Story Overlay Modal (starfield remains visible around edges) -->
+  <div
+    id="story-overlay"
+    class="story-overlay"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="overlay-story-title"
+    {% if not initialStorySlug %}hidden{% endif %}
+  >
+    <div class="story-modal">
+      <div class="story-progress-bar"><div class="story-progress-fill" id="story-progress-fill"></div></div>
+
+      <div class="story-modal-header">
+        <div class="story-modal-coords">
+          <span class="red-dwarf-dot" aria-hidden="true"></span>
+          <span id="overlay-star-id">CLASS-M // {{ initialStorySlug | upper if initialStorySlug else 'SIGNAL' }}</span>
+        </div>
+        <div class="story-modal-actions">
+          <button type="button" class="hud-btn hud-btn--small" id="overlay-share-btn">SHARE</button>
+          <button type="button" class="hud-btn hud-btn--small" id="overlay-next-btn">NEXT STAR →</button>
+          <button type="button" class="icon-btn" id="overlay-close-btn" aria-label="Return to starfield">×</button>
+        </div>
+      </div>
+
+      <article class="story-modal-body" id="story-modal-scroll">
+        {% if initialStory %}
+          <header class="story-header">
+            <h1 id="overlay-story-title" class="story-title">{{ initialStory.title }}</h1>
+            <div class="story-meta" id="overlay-story-meta">
+              <button type="button" class="meta-author-link" data-filter-author="{{ initialStory.authorId }}">{{ initialStory.authorName }}</button>
+              <span>·</span>
+              <time datetime="{{ initialStory.dateIso }}">{{ initialStory.dateFormatted }}</time>
+              <span>·</span>
+              <span>{{ initialStory.wordCount }} words ({{ initialStory.readMinutes }} min)</span>
+            </div>
+            <div class="story-tags" id="overlay-story-genres">
+              {% for genre in initialStory.genres %}
+                <button type="button" class="tag-chip tag-chip--genre" data-filter-genre="{{ genre | slugifyValue }}">{{ genre }}</button>
+              {% endfor %}
+            </div>
+            <div class="story-rejections" id="overlay-story-rejections">
+              <span class="rejections-label">REJECTED BY:</span>
+              {% for venue in initialStory.rejectedBy %}
+                <button type="button" class="tag-chip tag-chip--venue" data-filter-venue="{{ venue | slugifyValue }}">{{ venue }}</button>
+              {% endfor %}
+            </div>
+          </header>
+
+          <div class="story-prose" id="overlay-story-content">
+            {{ initialStory.html | safe }}
+          </div>
+
+          <footer class="story-footer" id="overlay-story-footer">
+            {% if initialStory.authorBioHtml %}
+              <div class="story-author-bio">
+                <div class="author-bio-label">ABOUT THE AUTHOR</div>
+                <div>{{ initialStory.authorBioHtml | safe }}</div>
+                <button type="button" class="hud-btn hud-btn--small" data-filter-author="{{ initialStory.authorId }}">
+                  VIEW AUTHOR CONSTELLATION ✦
+                </button>
+              </div>
+            {% endif %}
+          </footer>
+        {% else %}
+          <header class="story-header">
+            <h1 id="overlay-story-title" class="story-title"></h1>
+            <div class="story-meta" id="overlay-story-meta"></div>
+            <div class="story-tags" id="overlay-story-genres"></div>
+            <div class="story-rejections" id="overlay-story-rejections"></div>
+          </header>
+
+          <div class="story-prose" id="overlay-story-content"></div>
+
+          <footer class="story-footer" id="overlay-story-footer"></footer>
+        {% endif %}
+
+        <div class="story-substack-cta">
+          <span>Enjoyed this red dwarf?</span>
+          <a href="{{ site.substackUrl }}" target="_blank" rel="noopener noreferrer">Follow the Class-M Substack dispatch →</a>
+        </div>
+      </article>
+    </div>
+  </div>
+</div>
+
+<script src="/assets/starfield.js" defer></script>
+{% endblock %}

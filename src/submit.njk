@@ -1,0 +1,173 @@
+---
+permalink: /submit/index.html
+pageTitle: Submit a Story
+---
+{% extends "global.njk" %}
+
+{% block body %}
+<div class="subpage-shell">
+  <header class="subpage-header">
+    <a href="/" class="brand-logo">
+      <span class="brand-glyph" aria-hidden="true">✦</span>
+      <span class="brand-name">{{ site.name }}</span>
+    </a>
+    <nav class="hud-nav">
+      <a href="/" class="hud-btn">← STARFIELD</a>
+      <a href="/about/" class="hud-btn">ABOUT</a>
+    </nav>
+  </header>
+
+  <main class="subpage-card">
+    <p class="eyebrow">LAUNCH A RED DWARF // SUBMISSION CONSOLE</p>
+    <h1>Submit a Rejected Story</h1>
+    <p class="form-hint" style="margin-bottom: 24px;">
+      Stories must be <strong>{{ site.maxWordCount }} words or fewer</strong> and rejected by at least
+      <strong>{{ site.minRejections }} publications</strong>. After a quick editorial check, we'll place your
+      star in the sky and email you your direct link.
+    </p>
+
+    <div id="submit-status" class="form-status" hidden></div>
+
+    <form
+      id="submission-form"
+      data-max-words="{{ site.maxWordCount }}"
+      data-min-rejections="{{ site.minRejections }}"
+      data-max-genres="{{ site.maxGenres }}"
+      novalidate
+    >
+      <div class="form-field">
+        <label for="story-title" class="form-label">Story Title *</label>
+        <input id="story-title" name="title" type="text" class="retro-input" required maxlength="140" placeholder="e.g. The Telemetry of Small Regrets">
+      </div>
+
+      <div class="form-grid">
+        <div class="form-field">
+          <label for="author-name" class="form-label">Author Name (or Pen Name) *</label>
+          <input id="author-name" name="authorName" type="text" class="retro-input" required maxlength="100" placeholder="How you want to be credited">
+        </div>
+
+        <div class="form-field">
+          <label for="author-email" class="form-label">Email Address (Private) *</label>
+          <input id="author-email" name="email" type="email" class="retro-input" required placeholder="Never shown publicly — used to notify you when live">
+        </div>
+      </div>
+
+      <div class="form-grid">
+        <div class="form-field">
+          <label for="author-bio" class="form-label">Short Bio (Optional)</label>
+          <input id="author-bio" name="authorBio" type="text" class="retro-input" maxlength="280" placeholder="1–2 sentences shown beneath your story">
+        </div>
+
+        <div class="form-field">
+          <label for="author-website" class="form-label">Website or Substack URL (Optional)</label>
+          <input id="author-website" name="authorWebsite" type="url" class="retro-input" placeholder="https://...">
+        </div>
+      </div>
+
+      <!-- Genres (1–3) -->
+      <div class="form-field">
+        <div class="form-label">
+          <span>Genres (Select 1–{{ site.maxGenres }}) *</span>
+          <span id="genre-counter" class="word-counter">0 / {{ site.maxGenres }}</span>
+        </div>
+        <div class="genre-picker" id="genre-picker">
+          {% for genre in genreCatalog %}
+            <label class="genre-option">
+              <input type="checkbox" name="genres" value="{{ genre }}">
+              <span>{{ genre }}</span>
+            </label>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Rejection Venues (>= 3 + inline custom) -->
+      <div class="form-field">
+        <div class="form-label">
+          <span>Rejected By (Select at least {{ site.minRejections }}) *</span>
+          <span id="venue-counter" class="word-counter">0 / {{ site.minRejections }} min</span>
+        </div>
+
+        <div class="venue-box">
+          <div id="selected-venues" class="selected-venues" aria-live="polite">
+            <span class="form-hint" id="selected-venues-empty">No publications selected yet.</span>
+          </div>
+
+          <input
+            id="venue-search"
+            type="search"
+            class="retro-input"
+            placeholder="Search {{ publications.length }}+ literary magazines and journals..."
+            autocomplete="off"
+          >
+          <div id="venue-suggestions" class="venue-suggestions" hidden></div>
+
+          <div class="custom-venue-row">
+            <input
+              id="custom-venue-input"
+              type="text"
+              class="retro-input retro-input--sm"
+              placeholder="Not on the list? Suggest & add a publication..."
+              maxlength="120"
+            >
+            <button type="button" id="add-custom-venue-btn" class="hud-btn hud-btn--small">+ ADD</button>
+          </div>
+          <span class="form-hint">
+            Custom publications count immediately toward your {{ site.minRejections }}-rejection minimum and are queued for review into the master directory.
+          </span>
+        </div>
+      </div>
+
+      <!-- Markdown Story Input + Live Word Counter + Preview -->
+      <div class="form-field">
+        <div class="form-label">
+          <label for="story-markdown">Story (Markdown-formatted text) *</label>
+          <span id="word-counter" class="word-counter">0 / {{ site.maxWordCount }} words</span>
+        </div>
+        <input id="story-word-count" name="wordCount" type="hidden" value="0">
+
+        <div class="md-editor-tabs">
+          <button type="button" class="hud-btn hud-btn--small is-active" id="tab-write">WRITE</button>
+          <button type="button" class="hud-btn hud-btn--small" id="tab-preview">LIVE PREVIEW</button>
+        </div>
+
+        <textarea
+          id="story-markdown"
+          name="markdown"
+          class="retro-textarea"
+          required
+          placeholder="Paste your Markdown story here. Use blank lines between paragraphs, *italics*, **bold**, > blockquotes, or --- for scene breaks."
+        ></textarea>
+
+        <div id="story-preview" class="md-preview-box story-prose" hidden></div>
+      </div>
+
+      <!-- Confirmations -->
+      <div class="form-field" style="margin-top: 22px;">
+        <label class="checkbox-row">
+          <input id="rights-confirmed" name="rightsConfirmed" type="checkbox" required>
+          <span>
+            I confirm that I am the original author of this work, hold the rights to publish it, and grant
+            <strong>CLASS-M</strong> <em>non-exclusive</em> archival publication rights (I retain full copyright and may request removal at any time). *
+          </span>
+        </label>
+
+        <label class="checkbox-row">
+          <input id="fee-confirmed" name="feeConfirmed" type="checkbox" required>
+          <span>
+            I understand the <strong>${{ site.submissionFeeUsd }} USD</strong> submission fee is
+            <strong>non-refundable</strong>, and that Class-M reserves the right to decline spam, plagiarism, or abusive content. *
+          </span>
+        </label>
+      </div>
+
+      <div class="subpage-actions">
+        <button type="submit" id="submit-btn" class="hud-btn hud-btn--accent" style="padding: 10px 18px; font-size: 0.8rem;">
+          PROCEED TO ${{ site.submissionFeeUsd }} PAYMENT →
+        </button>
+      </div>
+    </form>
+  </main>
+</div>
+
+<script src="/assets/submit.js" defer></script>
+{% endblock %}

@@ -1,0 +1,110 @@
+---
+permalink: /admin/index.html
+pageTitle: Editorial Queue
+eleventyExcludeFromCollections: true
+---
+{% extends "global.njk" %}
+
+{% block body %}
+<div class="subpage-shell" style="max-width: 1120px;">
+  <header class="subpage-header">
+    <a href="/" class="brand-logo">
+      <span class="brand-glyph" aria-hidden="true">✦</span>
+      <span class="brand-name">{{ site.name }} // ADMIN</span>
+    </a>
+    <nav class="hud-nav">
+      <button type="button" class="hud-btn is-active" data-status-tab="paid">READY TO REVIEW</button>
+      <button type="button" class="hud-btn" data-status-tab="published">PUBLISHED</button>
+      <button type="button" class="hud-btn" data-status-tab="declined">DECLINED</button>
+      <a href="/" class="hud-btn">STARFIELD</a>
+    </nav>
+  </header>
+
+  <div id="admin-status" class="form-status" hidden></div>
+
+  <div style="display: grid; grid-template-columns: minmax(260px, 320px) 1fr; gap: 20px; align-items: start;">
+    <section class="subpage-card" style="padding: 18px;">
+      <p class="eyebrow">INCOMING TRANSMISSIONS</p>
+      <div id="admin-queue-list" style="display: flex; flex-direction: column; gap: 10px;">
+        <p class="form-hint">Loading submissions...</p>
+      </div>
+    </section>
+
+    <section class="subpage-card" id="admin-editor-panel">
+      <p class="eyebrow">EDITORIAL CONSOLE</p>
+      <p class="form-hint" id="admin-empty-msg">
+        Select a paid submission on the left to read, edit its Markdown or frontmatter, approve newly suggested journals, and publish directly to GitHub + email the author.
+      </p>
+
+      <form id="admin-edit-form" hidden>
+        <input type="hidden" id="edit-id">
+
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="edit-title" class="form-label">Title</label>
+            <input id="edit-title" class="retro-input" type="text" required>
+          </div>
+          <div class="form-field">
+            <label for="edit-slug" class="form-label">Story Slug (/story/&lt;slug&gt;/)</label>
+            <input id="edit-slug" class="retro-input" type="text" required>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="edit-author-name" class="form-label">Author Name</label>
+            <input id="edit-author-name" class="retro-input" type="text" required>
+          </div>
+          <div class="form-field">
+            <label for="edit-author-id" class="form-label">Author ID (links repeat stories)</label>
+            <input id="edit-author-id" class="retro-input" type="text" required>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="edit-author-bio" class="form-label">Author Bio</label>
+            <input id="edit-author-bio" class="retro-input" type="text">
+          </div>
+          <div class="form-field">
+            <label for="edit-author-website" class="form-label">Author Website</label>
+            <input id="edit-author-website" class="retro-input" type="url">
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="edit-genres" class="form-label">Genres (comma-separated)</label>
+            <input id="edit-genres" class="retro-input" type="text">
+          </div>
+          <div class="form-field">
+            <label for="edit-rejected-by" class="form-label">Rejected By (comma-separated)</label>
+            <input id="edit-rejected-by" class="retro-input" type="text">
+          </div>
+        </div>
+
+        <div class="form-field" id="suggested-pubs-wrap" hidden>
+          <div class="form-label">Newly Suggested Publications (check to add to master list)</div>
+          <div id="suggested-pubs-list" class="genre-picker"></div>
+        </div>
+
+        <div class="form-field">
+          <label for="edit-markdown" class="form-label">Story Markdown</label>
+          <textarea id="edit-markdown" class="retro-textarea" style="min-height: 320px;"></textarea>
+        </div>
+
+        <div class="subpage-actions">
+          <button type="submit" id="admin-publish-btn" class="hud-btn hud-btn--accent">
+            PUBLISH TO SITE & EMAIL AUTHOR ✦
+          </button>
+          <button type="button" id="admin-decline-btn" class="hud-btn">
+            DECLINE
+          </button>
+        </div>
+      </form>
+    </section>
+  </div>
+</div>
+
+<script src="/assets/admin.js" defer></script>
+{% endblock %}

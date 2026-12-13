@@ -1,0 +1,14 @@
+{
+  "name": "class-m",
+  "version": "0.1.0",
+  "description": "Class-M: a literary starfield for the red dwarfs — stories rejected elsewhere.",
+  "scripts": {
+    "dev": "npx @11ty/eleventy --serve",
+    "build": "npx @11ty/eleventy",
+    "cf:dev": "npx wrangler pages dev _site"
+  },
+  "dependencies": {
+    "@11ty/eleventy": "^3.1.2",
+    "markdown-it": "^14.1.0"
+  }
+}

@@ -1,0 +1,238 @@
+export function jsonResponse(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+  });
+}
+
+export function slugify(value) {
+  return String(value || "")
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+export function countWords(text) {
+  const cleaned = String(text || "")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/[#*_>`~\-\[\]()]/g, " ")
+    .trim();
+  if (!cleaned) return 0;
+  return cleaned.split(/\s+/).filter(Boolean).length;
+}
+
+export function isAdminAuthorized(request, env) {
+  // In production, Cloudflare Access injects Cf-Access-Authenticated-User-Email
+  const cfEmail = request.headers.get("Cf-Access-Authenticated-User-Email");
+  if (cfEmail) return true;
+
+  // Local dev opt-in only
+  if (env.ADMIN_BYPASS_LOCAL === "true") {
+    const url = new URL(request.url);
+    if (url.hostname === "localhost" || url.hostname === "127.0.0.1") {
+      return true;
+    }
+  }
+  return false;
+}
+
+function yamlEscape(value) {
+  const str = String(value ?? "");
+  if (/[:#\[\]{},&*!|>'"%@`\n]/.test(str) || str.trim() !== str || str === "") {
+    return JSON.stringify(str);
+  }
+  return str;
+}
+
+export function buildStoryMarkdown({
+  title,
+  authorId,
+  authorName,
+  dateIso,
+  wordCount,
+  genres,
+  rejectedBy,
+  markdown,
+}) {
+  const datePart = (dateIso || new Date().toISOString()).slice(0, 10);
+  const genreLines = (genres || []).map((g) => `  - ${yamlEscape(g)}`).join("\n");
+  const rejectedLines = (rejectedBy || []).map((r) => `  - ${yamlEscape(r)}`).join("\n");
+
+  return [
+    "---",
+    `title: ${yamlEscape(title)}`,
+    `authorId: ${yamlEscape(authorId)}`,
+    `author: ${yamlEscape(authorName)}`,
+    `date: ${datePart}`,
+    `wordCount: ${Number(wordCount) || countWords(markdown)}`,
+    "genres:",
+    genreLines,
+    "rejectedBy:",
+    rejectedLines,
+    "rightsConfirmed: true",
+    "---",
+    String(markdown || "").trim(),
+    "",
+  ].join("\n");
+}
+
+export function buildAuthorBioMarkdown({ authorId, authorName, authorWebsite, authorBio }) {
+  const lines = [
+    "---",
+    `authorId: ${yamlEscape(authorId)}`,
+    `authorName: ${yamlEscape(authorName)}`,
+  ];
+  if (authorWebsite) {
+    lines.push(`website: ${yamlEscape(authorWebsite)}`);
+  }
+  lines.push("---");
+  lines.push(String(authorBio || "").trim());
+  lines.push("");
+  return lines.join("\n");
+}
+
+// Web Crypto Stripe Webhook HMAC-SHA256 verification (zero external SDK required)
+export async function verifyStripeSignature(rawBody, sigHeader, secret) {
+  if (!sigHeader || !secret) return false;
+  const parts = Object.fromEntries(
+    sigHeader.split(",").map((kv) => {
+      const idx = kv.indexOf("=");
+      return [kv.slice(0, idx).trim(), kv.slice(idx + 1).trim()];
+    })
+  );
+  if (!parts.t || !parts.v1) return false;
+
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const signedPayload = `${parts.t}.${rawBody}`;
+  const signatureBuffer = await crypto.subtle.sign("HMAC", key, encoder.encode(signedPayload));
+  const expectedHex = Array.from(new Uint8Array(signatureBuffer))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+
+  // Constant-time string comparison
+  if (expectedHex.length !== parts.v1.length) return false;
+  let mismatch = 0;
+  for (let i = 0; i < expectedHex.length; i++) {
+    mismatch |= expectedHex.charCodeAt(i) ^ parts.v1.charCodeAt(i);
+  }
+  return mismatch === 0;
+}
+
+function toBase64Utf8(str) {
+  const bytes = new TextEncoder().encode(str);
+  let binary = "";
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary);
+}
+
+function fromBase64Utf8(b64) {
+  const binary = atob(b64.replace(/\n/g, ""));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+export async function githubGetFile(env, path) {
+  const branch = env.GITHUB_BRANCH || "main";
+  const res = await fetch(
+    `https://api.github.com/repos/${env.GITHUB_REPO}/contents/${path}?ref=${encodeURIComponent(branch)}`,
+    {
+      headers: {
+        Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+        Accept: "application/vnd.github+json",
+        "User-Agent": "class-m-publisher",
+      },
+    }
+  );
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    throw new Error(`GitHub GET ${path} failed (${res.status})`);
+  }
+  const data = await res.json();
+  return {
+    sha: data.sha,
+    content: fromBase64Utf8(data.content || ""),
+  };
+}
+
+export async function githubPutFile(env, path, content, message, existingSha = null) {
+  const branch = env.GITHUB_BRANCH || "main";
+  const body = {
+    message,
+    content: toBase64Utf8(content),
+    branch,
+  };
+  if (existingSha) body.sha = existingSha;
+
+  const res = await fetch(`https://api.github.com/repos/${env.GITHUB_REPO}/contents/${path}`, {
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+      Accept: "application/vnd.github+json",
+      "Content-Type": "application/json",
+      "User-Agent": "class-m-publisher",
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`GitHub PUT ${path} failed (${res.status}): ${errText}`);
+  }
+  return res.json();
+}
+
+export async function sendAuthorLiveEmail(env, { to, authorName, title, storyUrl, rejectedBy }) {
+  if (!env.RESEND_API_KEY) {
+    return { skipped: true, reason: "RESEND_API_KEY not configured" };
+  }
+
+  const from = env.EMAIL_FROM || "Class-M <hello@class-m.org>";
+  const rejectionList = (rejectedBy || []).join(", ");
+
+  const res = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${env.RESEND_API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      from,
+      to: [to],
+      subject: `Your star is live on Class-M: "${title}"`,
+      text: [
+        `Hi ${authorName},`,
+        "",
+        `Good news — your story "${title}" is now shining in the Class-M starfield!`,
+        "",
+        `Direct link to your star:`,
+        storyUrl,
+        "",
+        rejectionList ? `Recorded rejections: ${rejectionList}` : "",
+        "",
+        "Feel free to share your direct star link on Substack, Instagram, or anywhere else — visitors land straight on your story.",
+        "",
+        "Thanks for sending a red dwarf our way,",
+        "CLASS-M",
+      ]
+        .filter((line) => line !== undefined)
+        .join("\n"),
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Resend email failed (${res.status}): ${errText}`);
+  }
+  return res.json();
+}

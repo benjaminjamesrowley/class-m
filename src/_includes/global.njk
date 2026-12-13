@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% if pageTitle %}{{ pageTitle }} — {{ site.name }}{% else %}{{ site.name }} — {{ site.tagline }}{% endif %}</title>
+    <meta name="description" content="{{ pageDescription or site.description }}">
+
+    <!-- OpenGraph / Social Cards -->
+    <meta property="og:type" content="{{ ogType or 'website' }}">
+    <meta property="og:site_name" content="{{ site.name }}">
+    <meta property="og:title" content="{{ pageTitle or site.name }}">
+    <meta property="og:description" content="{{ pageDescription or site.description }}">
+    <meta property="og:url" content="{{ site.url }}{{ page.url }}">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="{{ pageTitle or site.name }}">
+    <meta name="twitter:description" content="{{ pageDescription or site.description }}">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&family=Space+Mono:ital,wght@0,400;0,700;1,400&display=swap"
+      rel="stylesheet"
+    >
+
+    <style>
+      html, body {
+        background-color: #050608;
+        color: #e8e6df;
+        margin: 0;
+        padding: 0;
+      }
+    </style>
+
+    <link rel="stylesheet" href="/css/styles.css">
+    {% block headExtra %}{% endblock %}
+  </head>
+  <body class="{{ bodyClass or '' }}">
+    {% block body %}{% endblock %}
+  </body>
+</html>

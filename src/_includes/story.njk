@@ -1,0 +1,22 @@
+{% set authorInfo = collections.authors | findAuthorById(authorId) %}
+{% set wc = wordCount or (page | wordCount) %}
+{% set initialStorySlug = page.fileSlug %}
+{% set pageTitle = title + " by " + (authorInfo.name if authorInfo else author) %}
+{% set pageDescription = "A " + wc + "-word story rejected by " + (rejectedBy | join(", ")) + " — now shining on Class-M." %}
+{% set ogType = "article" %}
+{% set bodyClass = "is-starfield-page" %}
+{% set initialStory = {
+  slug: page.fileSlug,
+  title: title,
+  authorId: authorId,
+  authorName: (authorInfo.name if authorInfo else author),
+  authorBioHtml: (authorInfo.bioHtml if authorInfo else ""),
+  dateIso: (page.date.toISOString() if page.date else ""),
+  dateFormatted: (page.date | formatDate),
+  wordCount: wc,
+  readMinutes: ((wc / 200) | round(0, "ceil")),
+  genres: genres or [],
+  rejectedBy: rejectedBy or [],
+  html: content
+} %}
+{% include "starfield-shell.njk" %}

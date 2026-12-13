@@ -1,0 +1,31 @@
+---
+permalink: /stories.json
+eleventyExcludeFromCollections: true
+---
+[
+{% for story in collections.stories %}
+  {% set authorInfo = collections.authors | findAuthorById(story.data.authorId) %}
+  {% set wc = story.data.wordCount or (story | wordCount) %}
+  {% set readMins = (wc / 200) | round(0, "ceil") %}
+  {% set genreList = story.data.genres or [] %}
+  {% set venueList = story.data.rejectedBy or [] %}
+  {
+    "slug": {{ story.fileSlug | jsonify | safe }},
+    "url": {{ story.url | jsonify | safe }},
+    "title": {{ story.data.title | jsonify | safe }},
+    "authorId": {{ (story.data.authorId or "") | jsonify | safe }},
+    "authorName": {{ (authorInfo.name if authorInfo else story.data.author) | jsonify | safe }},
+    "authorBioHtml": {{ (authorInfo.bioHtml if authorInfo else "") | jsonify | safe }},
+    "authorWebsite": {{ (authorInfo.website if authorInfo else "") | jsonify | safe }},
+    "dateIso": {{ (story.date.toISOString() if story.date else "") | jsonify | safe }},
+    "dateFormatted": {{ (story.date | formatDate) | jsonify | safe }},
+    "wordCount": {{ wc }},
+    "readMinutes": {{ readMins if readMins > 0 else 1 }},
+    "genres": {{ genreList | jsonify | safe }},
+    "genreSlugs": [{% for g in genreList %}{{ g | slugifyValue | jsonify | safe }}{% if not loop.last %},{% endif %}{% endfor %}],
+    "rejectedBy": {{ venueList | jsonify | safe }},
+    "rejectedBySlugs": [{% for v in venueList %}{{ v | slugifyValue | jsonify | safe }}{% if not loop.last %},{% endif %}{% endfor %}],
+    "html": {{ story.templateContent | jsonify | safe }}
+  }{% if not loop.last %},{% endif %}
+{% endfor %}
+]

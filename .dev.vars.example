@@ -1,0 +1,19 @@
+# Copy this file to .dev.vars for local Cloudflare Pages Functions testing (`npm run cf:dev`)
+# Never commit .dev.vars!
+
+STRIPE_SECRET_KEY=sk_test_...
+STRIPE_WEBHOOK_SECRET=whsec_...
+
+# GitHub Personal Access Token (fine-grained: Contents Read/Write on your class-m repo)
+GITHUB_TOKEN=github_pat_...
+GITHUB_REPO=your-username/class-m
+GITHUB_BRANCH=main
+
+# Resend API key for author "Your star is live!" notifications
+RESEND_API_KEY=re_...
+EMAIL_FROM=Class-M <hello@class-m.org>
+
+SITE_URL=http://localhost:8788
+
+# Set to "true" ONLY in local .dev.vars to test /admin without Cloudflare Access
+ADMIN_BYPASS_LOCAL=true

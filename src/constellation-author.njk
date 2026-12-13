@@ -1,0 +1,12 @@
+---
+pagination:
+  data: collections.authors
+  size: 1
+  alias: author
+permalink: "/constellation/author/{{ author.id }}/index.html"
+bodyClass: is-starfield-page
+---
+{% set pageTitle = author.name + " — Author Constellation" %}
+{% set pageDescription = "Read rejected stories by " + author.name + " in the Class-M starfield." %}
+{% set initialAuthorId = author.id %}
+{% include "starfield-shell.njk" %}
