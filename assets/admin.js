@@ -5,6 +5,7 @@
   const editForm = document.getElementById("admin-edit-form");
 
   const editId = document.getElementById("edit-id");
+  const editMetaPills = document.getElementById("edit-meta-pills");
   const editTitle = document.getElementById("edit-title");
   const editSlug = document.getElementById("edit-slug");
   const editAuthorName = document.getElementById("edit-author-name");
@@ -42,6 +43,28 @@
     editForm.hidden = false;
 
     editId.value = item.id;
+    if (editMetaPills) {
+      editMetaPills.replaceChildren();
+      const paymentPill = document.createElement("span");
+      paymentPill.className = "tag-chip tag-chip--genre";
+      paymentPill.textContent = item.promo_code ? `PROMO: ${item.promo_code}` : "PAID $3";
+      editMetaPills.appendChild(paymentPill);
+
+      if (item.email) {
+        const emailPill = document.createElement("span");
+        emailPill.className = "tag-chip";
+        emailPill.textContent = item.email;
+        editMetaPills.appendChild(emailPill);
+      }
+
+      if (item.referral_source || item.referral_detail) {
+        const refPill = document.createElement("span");
+        refPill.className = "tag-chip tag-chip--venue";
+        const refParts = [item.referral_source, item.referral_detail].filter(Boolean);
+        refPill.textContent = `HEARD VIA: ${refParts.join(" — ")}`;
+        editMetaPills.appendChild(refPill);
+      }
+    }
     editTitle.value = item.title || "";
     editSlug.value = item.slug || "";
     editAuthorName.value = item.author_name || "";
@@ -105,9 +128,11 @@
       btn.style.alignItems = "flex-start";
       btn.style.textTransform = "none";
       btn.style.padding = "10px";
+      const badge = item.promo_code ? ` · PROMO:${item.promo_code}` : "";
+      const ref = item.referral_source ? ` · via ${item.referral_source}` : "";
       btn.innerHTML = `
         <strong>${item.title}</strong>
-        <span class="form-hint">${item.author_name} · ${item.word_count}w · ${(item.rejectedBy || []).length} rej</span>
+        <span class="form-hint">${item.author_name} · ${item.word_count}w · ${(item.rejectedBy || []).length} rej${badge}${ref}</span>
       `;
       btn.addEventListener("click", () => loadSubmissionIntoEditor(item));
       queueList.appendChild(btn);

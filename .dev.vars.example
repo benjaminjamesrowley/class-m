@@ -15,5 +15,8 @@ EMAIL_FROM=Class-M <hello@class-m.org>
 
 SITE_URL=http://localhost:8788
 
+# Comma-separated server-side promo codes for free submissions & admin testing
+PROMO_CODES=TESTFREE,FOUNDING
+
 # Set to "true" ONLY in local .dev.vars to test /admin without Cloudflare Access
 ADMIN_BYPASS_LOCAL=true

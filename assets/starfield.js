@@ -18,10 +18,12 @@
   const randomStarBtn = document.getElementById("random-star-btn");
   const zoomInBtn = document.getElementById("zoom-in-btn");
   const zoomOutBtn = document.getElementById("zoom-out-btn");
+  const welcomeOpenBtn = document.getElementById("welcome-open-btn");
 
   const constellationBanner = document.getElementById("constellation-banner");
   const constellationTitleEl = document.getElementById("constellation-title");
   const constellationCountEl = document.getElementById("constellation-count");
+  const constellationRecenterBtn = document.getElementById("constellation-recenter-btn");
   const constellationShareBtn = document.getElementById("constellation-share-btn");
   const constellationClearBtn = document.getElementById("constellation-clear-btn");
 
@@ -30,6 +32,7 @@
   const genreFilterList = document.getElementById("genre-filter-list");
   const venueFilterSearch = document.getElementById("venue-filter-search");
   const venueFilterList = document.getElementById("venue-filter-list");
+  const venueMatchModeBtn = document.getElementById("venue-match-mode-btn");
   const authorFilterList = document.getElementById("author-filter-list");
 
   // Story Overlay elements
@@ -47,6 +50,12 @@
   const overlayShareBtn = document.getElementById("overlay-share-btn");
   const overlayNextBtn = document.getElementById("overlay-next-btn");
 
+  // Welcome Modal elements
+  const welcomeOverlay = document.getElementById("welcome-overlay");
+  const welcomeCloseBtn = document.getElementById("welcome-close-btn");
+  const welcomeEnterBtn = document.getElementById("welcome-enter-btn");
+  const WELCOME_STORAGE_KEY = "class-m-welcome-seen-v1";
+
   // =========================================================================
   // 3D WORLD CONFIGURATION
   // =========================================================================
@@ -54,7 +63,7 @@
   const FOCAL_LENGTH = 560;
   const MIN_Z = 35;
   const MAX_Z = 1950;
-  const SLOTS_PER_SECTOR = 28; // Guarantees lush sky even with small catalog; repeats seamlessly
+  const SLOTS_PER_SECTOR = 27; // 3x3x3 complete cube; evenly fills every sector without gaps
 
   let width = window.innerWidth;
   let height = window.innerHeight;
@@ -85,12 +94,15 @@
 
   // Catalog & filter state
   let stories = [];
-  let sectorSlots = []; // Base star definitions inside [0, SECTOR_SIZE)^3
+  let sectorSlots = []; // Repeating sector star slots inside [0, SECTOR_SIZE)^3
+  let primarySlotBySlug = new Map(); // Single canonical 3D star per unique story (used for finite constellations)
   let dustParticles = []; // Faint non-interactive deep-space dust
   let activeStorySlug = app.dataset.initialStory || "";
+
   const filter = {
     genre: app.dataset.initialGenre || "",
-    venue: app.dataset.initialVenue || "",
+    venues: app.dataset.initialVenue ? [app.dataset.initialVenue] : [],
+    venueMode: "all", // "all" (AND) | "any" (OR)
     author: app.dataset.initialAuthor || "",
   };
 
@@ -127,11 +139,14 @@
     return sign + String(Math.abs(val) % 1000).padStart(3, "0");
   }
 
+  function isAnyModalOpen() {
+    return !overlay.hidden || (welcomeOverlay && !welcomeOverlay.hidden);
+  }
+
   // =========================================================================
   // BUILD SECTOR STARS & DEEP-SPACE DUST
   // =========================================================================
   function buildStarPalette(seedRand) {
-    // Red-dwarf spectral M-class hues (crimson -> burnt orange -> warm amber)
     const palettes = [
       { core: "#fff2e6", glow: "#ff5538", ring: "rgba(255, 94, 66, 0.55)" },
       { core: "#ffe8d6", glow: "#ff6d42", ring: "rgba(255, 126, 78, 0.52)" },
@@ -142,52 +157,77 @@
     return palettes[Math.floor(seedRand() * palettes.length)];
   }
 
+  function createStarProps(story, seedKey) {
+    const storyRand = mulberry32(hashString(seedKey));
+    const clampedWords = Math.max(80, Math.min(1200, story.wordCount || 250));
+    const wordRatio = (clampedWords - 80) / (1200 - 80);
+    const baseRadius = 3.2 + wordRatio * 5.2;
+
+    const rejectionCount = Array.isArray(story.rejectedBy) ? story.rejectedBy.length : 3;
+    const ringCount = rejectionCount >= 6 ? 2 : rejectionCount >= 4 ? 1 : 0;
+
+    return {
+      baseRadius,
+      ringCount,
+      palette: buildStarPalette(storyRand),
+      phase: storyRand() * Math.PI * 2,
+    };
+  }
+
   function buildSectorSlots() {
     sectorSlots = [];
+    primarySlotBySlug = new Map();
     if (!stories.length) return;
 
-    const totalSlots = Math.max(stories.length, SLOTS_PER_SECTOR);
-    const rand = mulberry32(hashString("class-m-sector-v1"));
+    const rand = mulberry32(hashString("class-m-sector-v2"));
 
-    // Stratified 3D grid with jitter so stars spread organically without clumping
-    const gridSide = Math.ceil(Math.cbrt(totalSlots));
+    // Always fill a COMPLETE gridSide^3 cube (e.g. 3x3x3 = 27, 4x4x4 = 64)
+    // so there are zero empty vertical/horizontal bands when sectors repeat.
+    const minSlots = Math.max(stories.length, SLOTS_PER_SECTOR);
+    const gridSide = Math.max(3, Math.ceil(Math.cbrt(minSlots)));
     const cellSize = SECTOR_SIZE / gridSide;
 
-    let slotIdx = 0;
-    for (let gx = 0; gx < gridSide && slotIdx < totalSlots; gx++) {
-      for (let gy = 0; gy < gridSide && slotIdx < totalSlots; gy++) {
-        for (let gz = 0; gz < gridSide && slotIdx < totalSlots; gz++) {
-          const story = stories[slotIdx % stories.length];
-          const storyRand = mulberry32(hashString(`${story.slug}:${slotIdx}`));
-
-          const x = (gx + 0.15 + rand() * 0.7) * cellSize;
-          const y = (gy + 0.15 + rand() * 0.7) * cellSize;
-          const z = (gz + 0.15 + rand() * 0.7) * cellSize;
-
-          // Visual encoding: size scales with word count (100..1000+)
-          const clampedWords = Math.max(80, Math.min(1200, story.wordCount || 250));
-          const wordRatio = (clampedWords - 80) / (1200 - 80);
-          const baseRadius = 3.2 + wordRatio * 5.2;
-
-          // Subtle vector rings scale with rejection count (3 -> 0..1 ring, 5+ -> 2 rings)
-          const rejectionCount = Array.isArray(story.rejectedBy) ? story.rejectedBy.length : 3;
-          const ringCount = rejectionCount >= 6 ? 2 : rejectionCount >= 4 ? 1 : 0;
-
-          sectorSlots.push({
-            slotId: slotIdx,
-            story,
-            x,
-            y,
-            z,
-            baseRadius,
-            ringCount,
-            palette: buildStarPalette(storyRand),
-            phase: storyRand() * Math.PI * 2,
-          });
-          slotIdx++;
+    const cells = [];
+    for (let gx = 0; gx < gridSide; gx++) {
+      for (let gy = 0; gy < gridSide; gy++) {
+        for (let gz = 0; gz < gridSide; gz++) {
+          cells.push({ gx, gy, gz });
         }
       }
     }
+
+    // Deterministic Fisher-Yates shuffle so unique stories (and constellations)
+    // spread evenly across the full 3D volume instead of clustering in one slab.
+    for (let i = cells.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      const tmp = cells[i];
+      cells[i] = cells[j];
+      cells[j] = tmp;
+    }
+
+    cells.forEach((cell, slotIdx) => {
+      const story = stories[slotIdx % stories.length];
+      const props = createStarProps(story, `${story.slug}:${slotIdx}`);
+
+      const x = (cell.gx + 0.14 + rand() * 0.72) * cellSize;
+      const y = (cell.gy + 0.14 + rand() * 0.72) * cellSize;
+      const z = (cell.gz + 0.14 + rand() * 0.72) * cellSize;
+
+      const slot = {
+        slotId: slotIdx,
+        story,
+        x,
+        y,
+        z,
+        ...props,
+      };
+      sectorSlots.push(slot);
+
+      // Record one single canonical 3D star per unique story for finite constellations
+      if (!primarySlotBySlug.has(story.slug)) {
+        primarySlotBySlug.set(story.slug, slot);
+      }
+    });
 
     // Deep-space ambient vector dust
     dustParticles = [];
@@ -204,18 +244,34 @@
   }
 
   // =========================================================================
-  // FILTERING & CONSTELLATIONS
+  // FILTERING & FINITE CONSTELLATIONS
   // =========================================================================
   function hasActiveFilter() {
-    return Boolean(filter.genre || filter.venue || filter.author);
+    return Boolean(filter.genre || filter.venues.length > 0 || filter.author);
+  }
+
+  function storyMatchesFilterSpec(story, spec) {
+    const hasSpec = Boolean(spec.genre || (spec.venues && spec.venues.length > 0) || spec.author);
+    if (!hasSpec) return true;
+    if (spec.genre && !(story.genreSlugs || []).includes(spec.genre)) return false;
+
+    if (spec.venues && spec.venues.length > 0) {
+      const storyVenues = story.rejectedBySlugs || [];
+      if (spec.venueMode === "any") {
+        const matchedAny = spec.venues.some((v) => storyVenues.includes(v));
+        if (!matchedAny) return false;
+      } else {
+        const matchedAll = spec.venues.every((v) => storyVenues.includes(v));
+        if (!matchedAll) return false;
+      }
+    }
+
+    if (spec.author && story.authorId !== spec.author) return false;
+    return true;
   }
 
   function storyMatchesFilter(story) {
-    if (!hasActiveFilter()) return true;
-    if (filter.genre && !(story.genreSlugs || []).includes(filter.genre)) return false;
-    if (filter.venue && !(story.rejectedBySlugs || []).includes(filter.venue)) return false;
-    if (filter.author && story.authorId !== filter.author) return false;
-    return true;
+    return storyMatchesFilterSpec(story, filter);
   }
 
   function getMatchingStories() {
@@ -223,25 +279,55 @@
   }
 
   function buildFilterUrl() {
-    const activeKeys = ["genre", "venue", "author"].filter((k) => Boolean(filter[k]));
-    if (activeKeys.length === 0) return "/";
-    if (activeKeys.length === 1) {
-      if (filter.genre) return `/constellation/genre/${encodeURIComponent(filter.genre)}/`;
-      if (filter.venue) return `/constellation/rejected-by/${encodeURIComponent(filter.venue)}/`;
-      if (filter.author) return `/constellation/author/${encodeURIComponent(filter.author)}/`;
+    const hasGenre = Boolean(filter.genre);
+    const hasAuthor = Boolean(filter.author);
+    const venueCount = filter.venues.length;
+
+    if (!hasGenre && !hasAuthor && venueCount === 0) return "/";
+
+    // Clean dedicated static constellation URLs for single-filter states
+    if (hasGenre && !hasAuthor && venueCount === 0) {
+      return `/constellation/genre/${encodeURIComponent(filter.genre)}/`;
     }
+    if (!hasGenre && !hasAuthor && venueCount === 1) {
+      return `/constellation/rejected-by/${encodeURIComponent(filter.venues[0])}/`;
+    }
+    if (!hasGenre && hasAuthor && venueCount === 0) {
+      return `/constellation/author/${encodeURIComponent(filter.author)}/`;
+    }
+
+    // Combined or multi-publication shareable URL
     const params = new URLSearchParams();
-    if (filter.genre) params.set("genre", filter.genre);
-    if (filter.venue) params.set("rejected-by", filter.venue);
-    if (filter.author) params.set("author", filter.author);
+    if (hasGenre) params.set("genre", filter.genre);
+    if (venueCount > 0) params.set("rejected-by", filter.venues.join(","));
+    if (venueCount > 1 && filter.venueMode === "any") params.set("venue-mode", "any");
+    if (hasAuthor) params.set("author", filter.author);
     return `/?${params.toString()}`;
   }
 
   function parseQueryParamsIntoFilter() {
     const params = new URLSearchParams(window.location.search);
     if (params.has("genre")) filter.genre = params.get("genre") || "";
-    if (params.has("rejected-by")) filter.venue = params.get("rejected-by") || "";
+    if (params.has("rejected-by")) {
+      const rawValues = params.getAll("rejected-by");
+      const parsed = rawValues
+        .flatMap((val) => val.split(","))
+        .map((s) => s.trim())
+        .filter(Boolean);
+      filter.venues = Array.from(new Set(parsed));
+    }
+    if (params.get("venue-mode") === "any") {
+      filter.venueMode = "any";
+    } else if (params.get("venue-mode") === "all") {
+      filter.venueMode = "all";
+    }
     if (params.has("author")) filter.author = params.get("author") || "";
+  }
+
+  function resolveVenueDisplayName(slug) {
+    const match = stories.find((s) => (s.rejectedBySlugs || []).includes(slug));
+    const idx = match ? match.rejectedBySlugs.indexOf(slug) : -1;
+    return idx >= 0 ? match.rejectedBy[idx] : slug;
   }
 
   function resolveFilterLabel() {
@@ -251,10 +337,10 @@
       const idx = match ? match.genreSlugs.indexOf(filter.genre) : -1;
       parts.push(idx >= 0 ? match.genres[idx] : filter.genre);
     }
-    if (filter.venue) {
-      const match = stories.find((s) => (s.rejectedBySlugs || []).includes(filter.venue));
-      const idx = match ? match.rejectedBySlugs.indexOf(filter.venue) : -1;
-      parts.push(`Rejected by ${idx >= 0 ? match.rejectedBy[idx] : filter.venue}`);
+    if (filter.venues.length > 0) {
+      const names = filter.venues.map(resolveVenueDisplayName);
+      const joiner = filter.venueMode === "any" ? " OR " : " + ";
+      parts.push(`Rejected by ${names.join(joiner)}`);
     }
     if (filter.author) {
       const match = stories.find((s) => s.authorId === filter.author);
@@ -270,58 +356,73 @@
     } else {
       const matches = getMatchingStories();
       constellationTitleEl.textContent = resolveFilterLabel();
-      constellationCountEl.textContent = `${matches.length} ${matches.length === 1 ? "STAR" : "STARS"}`;
+      let countText = `${matches.length} ${matches.length === 1 ? "STAR" : "STARS"}`;
+      if (matches.length === 0 && filter.venues.length > 1 && filter.venueMode === "all") {
+        countText += " (TRY MATCH: ANY)";
+      }
+      constellationCountEl.textContent = countText;
       constellationBanner.hidden = false;
       constellationsToggle.classList.add("is-active");
     }
 
-    // Highlight active filter chips in drawer
-    document.querySelectorAll("[data-chip-genre]").forEach((el) => {
-      el.classList.toggle("is-active", el.dataset.chipGenre === filter.genre);
-    });
-    document.querySelectorAll("[data-chip-venue]").forEach((el) => {
-      el.classList.toggle("is-active", el.dataset.chipVenue === filter.venue);
-    });
-    document.querySelectorAll("[data-chip-author]").forEach((el) => {
-      el.classList.toggle("is-active", el.dataset.chipAuthor === filter.author);
-    });
+    if (venueMatchModeBtn) {
+      venueMatchModeBtn.hidden = filter.venues.length < 2;
+      venueMatchModeBtn.textContent = filter.venueMode === "any" ? "MATCH: ANY" : "MATCH: ALL";
+      venueMatchModeBtn.classList.toggle("is-active", filter.venueMode === "any");
+    }
+
+    // Re-render Constellation Scanner options dynamically so only compatible combinations appear
+    renderDrawerFilters();
   }
 
-  function focusNearestMatchingStar() {
-    if (!sectorSlots.length) return;
-    const candidates = sectorSlots.filter((slot) => storyMatchesFilter(slot.story));
-    if (!candidates.length) return;
+  // Smoothly frame the finite constellation (all unique matching stars live once in sector 0,0,0)
+  function focusConstellation() {
+    const matching = getMatchingStories();
+    if (!matching.length) return;
 
-    // Pick closest slot in the current sector to camera
-    const baseSX = Math.floor(camera.x / SECTOR_SIZE);
-    const baseSY = Math.floor(camera.y / SECTOR_SIZE);
-    const baseSZ = Math.floor(camera.z / SECTOR_SIZE);
+    let sumX = 0;
+    let sumY = 0;
+    let minZ = Infinity;
+    let maxSpan = 0;
 
-    let best = null;
-    let bestDist = Infinity;
+    const slots = matching
+      .map((s) => primarySlotBySlug.get(s.slug))
+      .filter(Boolean);
+    if (!slots.length) return;
 
-    for (const slot of candidates) {
-      const wx = baseSX * SECTOR_SIZE + slot.x;
-      const wy = baseSY * SECTOR_SIZE + slot.y;
-      const wz = baseSZ * SECTOR_SIZE + slot.z;
-      const dx = wx - camera.x;
-      const dy = wy - camera.y;
-      const dz = wz - (camera.z + 450);
-      const d = dx * dx + dy * dy + dz * dz;
-      if (d < bestDist) {
-        bestDist = d;
-        best = { x: wx, y: wy, z: wz - 420 };
-      }
+    for (const slot of slots) {
+      sumX += slot.x;
+      sumY += slot.y;
+      if (slot.z < minZ) minZ = slot.z;
     }
 
-    if (best) {
-      camera.target = best;
+    const avgX = sumX / slots.length;
+    const avgY = sumY / slots.length;
+
+    for (const slot of slots) {
+      const dist = Math.hypot(slot.x - avgX, slot.y - avgY);
+      if (dist > maxSpan) maxSpan = dist;
     }
+
+    // Position camera behind the nearest matching star with enough pullback to see the constellation
+    const pullback = Math.min(920, Math.max(420, maxSpan * 1.15 + 320));
+    camera.target = {
+      x: avgX,
+      y: avgY,
+      z: minZ - pullback,
+    };
   }
 
   function applyFilter(nextFilter, { pushHistory = true, autoFocus = true } = {}) {
     filter.genre = nextFilter.genre || "";
-    filter.venue = nextFilter.venue || "";
+    filter.venues = Array.isArray(nextFilter.venues)
+      ? Array.from(new Set(nextFilter.venues.filter(Boolean)))
+      : nextFilter.venue
+        ? [nextFilter.venue]
+        : [];
+    if (nextFilter.venueMode) {
+      filter.venueMode = nextFilter.venueMode;
+    }
     filter.author = nextFilter.author || "";
 
     updateConstellationUI();
@@ -334,14 +435,18 @@
     }
 
     if (autoFocus && hasActiveFilter()) {
-      focusNearestMatchingStar();
+      focusConstellation();
     }
   }
 
   // =========================================================================
-  // POPULATE CONSTELLATIONS DRAWER
+  // POPULATE DYNAMIC FACETED CONSTELLATIONS DRAWER
   // =========================================================================
-  function populateDrawerFilters() {
+  let catalogGenres = [];
+  let catalogVenues = [];
+  let catalogAuthors = [];
+
+  function buildFilterCatalogs() {
     const genreMap = new Map();
     const venueMap = new Map();
     const authorMap = new Map();
@@ -349,30 +454,127 @@
     for (const s of stories) {
       (s.genres || []).forEach((name, i) => {
         const slug = s.genreSlugs[i];
-        if (!genreMap.has(slug)) genreMap.set(slug, { name, slug, count: 0 });
-        genreMap.get(slug).count++;
+        if (!genreMap.has(slug)) genreMap.set(slug, { name, slug });
       });
       (s.rejectedBy || []).forEach((name, i) => {
         const slug = s.rejectedBySlugs[i];
-        if (!venueMap.has(slug)) venueMap.set(slug, { name, slug, count: 0 });
-        venueMap.get(slug).count++;
+        if (!venueMap.has(slug)) venueMap.set(slug, { name, slug });
       });
-      if (s.authorId) {
-        if (!authorMap.has(s.authorId)) {
-          authorMap.set(s.authorId, { name: s.authorName, id: s.authorId, count: 0 });
-        }
-        authorMap.get(s.authorId).count++;
+      if (s.authorId && !authorMap.has(s.authorId)) {
+        authorMap.set(s.authorId, { name: s.authorName, id: s.authorId });
       }
     }
 
-    // Genres
+    catalogGenres = Array.from(genreMap.values()).sort((a, b) => a.name.localeCompare(b.name));
+    catalogVenues = Array.from(venueMap.values()).sort((a, b) => a.name.localeCompare(b.name));
+    catalogAuthors = Array.from(authorMap.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  function renderDrawerVenues() {
+    if (!venueFilterList) return;
+    const q = venueFilterSearch ? venueFilterSearch.value.trim().toLowerCase() : "";
+    const activeSet = new Set(filter.venues);
+
+    const compatible = [];
+    for (const item of catalogVenues) {
+      if (q && !item.name.toLowerCase().includes(q)) continue;
+      const isSelected = activeSet.has(item.slug);
+
+      let count = 0;
+      if (filter.venueMode === "any") {
+        // In ANY mode, show venues that match active genre/author (plus already-selected)
+        count = stories.filter((s) =>
+          storyMatchesFilterSpec(s, {
+            genre: filter.genre,
+            venues: [item.slug],
+            venueMode: "all",
+            author: filter.author,
+          })
+        ).length;
+      } else {
+        // In ALL mode, show venues whose intersection with current filters still yields results
+        const candidateVenues = isSelected ? filter.venues : [...filter.venues, item.slug];
+        count = stories.filter((s) =>
+          storyMatchesFilterSpec(s, {
+            genre: filter.genre,
+            venues: candidateVenues,
+            venueMode: "all",
+            author: filter.author,
+          })
+        ).length;
+      }
+
+      if (count > 0 || isSelected) {
+        compatible.push({ ...item, count, isSelected });
+      }
+    }
+
+    compatible.sort(
+      (a, b) =>
+        Number(b.isSelected) - Number(a.isSelected) ||
+        b.count - a.count ||
+        a.name.localeCompare(b.name)
+    );
+
+    venueFilterList.replaceChildren();
+    if (!compatible.length) {
+      const empty = document.createElement("span");
+      empty.className = "form-hint";
+      empty.textContent = "No matching publications.";
+      venueFilterList.appendChild(empty);
+      return;
+    }
+
+    compatible.forEach((item) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tag-chip tag-chip--venue";
+      if (item.isSelected) btn.classList.add("is-active");
+      btn.dataset.chipVenue = item.slug;
+      btn.innerHTML = `${escapeHtml(item.name)} <span class="chip-count">${item.count}</span>`;
+      btn.addEventListener("click", () => {
+        const exists = filter.venues.includes(item.slug);
+        const nextVenues = exists
+          ? filter.venues.filter((v) => v !== item.slug)
+          : [...filter.venues, item.slug];
+        applyFilter({ ...filter, venues: nextVenues });
+      });
+      venueFilterList.appendChild(btn);
+    });
+  }
+
+  function renderDrawerFilters() {
+    if (!genreFilterList || !authorFilterList) return;
+
+    // 1. Compatible Genres (tested against current venues + author)
     genreFilterList.replaceChildren();
-    Array.from(genreMap.values())
-      .sort((a, b) => a.name.localeCompare(b.name))
-      .forEach((item) => {
+    const compatibleGenres = [];
+    for (const item of catalogGenres) {
+      const isSelected = filter.genre === item.slug;
+      const count = stories.filter((s) =>
+        storyMatchesFilterSpec(s, {
+          genre: item.slug,
+          venues: filter.venues,
+          venueMode: filter.venueMode,
+          author: filter.author,
+        })
+      ).length;
+      if (count > 0 || isSelected) {
+        compatibleGenres.push({ ...item, count, isSelected });
+      }
+    }
+
+    if (!compatibleGenres.length) {
+      const empty = document.createElement("span");
+      empty.className = "form-hint";
+      empty.textContent = "No matching genres.";
+      genreFilterList.appendChild(empty);
+    } else {
+      compatibleGenres.forEach((item) => {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "tag-chip tag-chip--genre";
+        if (item.isSelected) btn.classList.add("is-active");
         btn.dataset.chipGenre = item.slug;
         btn.innerHTML = `${escapeHtml(item.name)} <span class="chip-count">${item.count}</span>`;
         btn.addEventListener("click", () => {
@@ -381,43 +583,40 @@
         });
         genreFilterList.appendChild(btn);
       });
-
-    // Venues (with live filter)
-    const allVenues = Array.from(venueMap.values()).sort((a, b) =>
-      b.count - a.count || a.name.localeCompare(b.name)
-    );
-
-    function renderVenues(query = "") {
-      const q = query.trim().toLowerCase();
-      venueFilterList.replaceChildren();
-      allVenues
-        .filter((v) => !q || v.name.toLowerCase().includes(q))
-        .forEach((item) => {
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "tag-chip tag-chip--venue";
-          if (filter.venue === item.slug) btn.classList.add("is-active");
-          btn.dataset.chipVenue = item.slug;
-          btn.innerHTML = `${escapeHtml(item.name)} <span class="chip-count">${item.count}</span>`;
-          btn.addEventListener("click", () => {
-            const nextVenue = filter.venue === item.slug ? "" : item.slug;
-            applyFilter({ ...filter, venue: nextVenue });
-          });
-          venueFilterList.appendChild(btn);
-        });
     }
 
-    renderVenues();
-    venueFilterSearch.addEventListener("input", () => renderVenues(venueFilterSearch.value));
+    // 2. Compatible Venues
+    renderDrawerVenues();
 
-    // Authors
+    // 3. Compatible Authors (tested against current genre + venues)
     authorFilterList.replaceChildren();
-    Array.from(authorMap.values())
-      .sort((a, b) => a.name.localeCompare(b.name))
-      .forEach((item) => {
+    const compatibleAuthors = [];
+    for (const item of catalogAuthors) {
+      const isSelected = filter.author === item.id;
+      const count = stories.filter((s) =>
+        storyMatchesFilterSpec(s, {
+          genre: filter.genre,
+          venues: filter.venues,
+          venueMode: filter.venueMode,
+          author: item.id,
+        })
+      ).length;
+      if (count > 0 || isSelected) {
+        compatibleAuthors.push({ ...item, count, isSelected });
+      }
+    }
+
+    if (!compatibleAuthors.length) {
+      const empty = document.createElement("span");
+      empty.className = "form-hint";
+      empty.textContent = "No matching authors.";
+      authorFilterList.appendChild(empty);
+    } else {
+      compatibleAuthors.forEach((item) => {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "tag-chip";
+        if (item.isSelected) btn.classList.add("is-active");
         btn.dataset.chipAuthor = item.id;
         btn.innerHTML = `${escapeHtml(item.name)} <span class="chip-count">${item.count}</span>`;
         btn.addEventListener("click", () => {
@@ -426,9 +625,49 @@
         });
         authorFilterList.appendChild(btn);
       });
+    }
+  }
 
+  function populateDrawerFilters() {
+    buildFilterCatalogs();
+    if (venueFilterSearch) {
+      venueFilterSearch.addEventListener("input", () => renderDrawerVenues());
+    }
+    if (venueMatchModeBtn) {
+      venueMatchModeBtn.addEventListener("click", () => {
+        const nextMode = filter.venueMode === "all" ? "any" : "all";
+        applyFilter({ ...filter, venueMode: nextMode });
+      });
+    }
     updateConstellationUI();
   }
+
+  // =========================================================================
+  // WELCOME MODAL
+  // =========================================================================
+  function openWelcomeModal() {
+    if (!welcomeOverlay) return;
+    welcomeOverlay.hidden = false;
+  }
+
+  function closeWelcomeModal() {
+    if (!welcomeOverlay) return;
+    welcomeOverlay.hidden = true;
+    try {
+      window.localStorage.setItem(WELCOME_STORAGE_KEY, "1");
+    } catch {
+      // Ignore storage errors in private browsing
+    }
+  }
+
+  if (welcomeOverlay) {
+    welcomeOverlay.addEventListener("click", (event) => {
+      if (event.target === welcomeOverlay) closeWelcomeModal();
+    });
+  }
+  if (welcomeCloseBtn) welcomeCloseBtn.addEventListener("click", closeWelcomeModal);
+  if (welcomeEnterBtn) welcomeEnterBtn.addEventListener("click", closeWelcomeModal);
+  if (welcomeOpenBtn) welcomeOpenBtn.addEventListener("click", openWelcomeModal);
 
   // =========================================================================
   // STORY OVERLAY
@@ -439,6 +678,15 @@
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  }
+
+  function resetOverlayScroll() {
+    overlayScroll.scrollTop = 0;
+    overlayProgress.style.width = "0%";
+    window.requestAnimationFrame(() => {
+      overlayScroll.scrollTop = 0;
+      overlayProgress.style.width = "0%";
+    });
   }
 
   function openStoryOverlay(story, { pushHistory = true } = {}) {
@@ -455,7 +703,7 @@
     authorBtn.textContent = story.authorName;
     authorBtn.addEventListener("click", () => {
       closeStoryOverlay({ pushHistory: false });
-      applyFilter({ genre: "", venue: "", author: story.authorId });
+      applyFilter({ genre: "", venues: [], author: story.authorId });
     });
     overlayMeta.appendChild(authorBtn);
 
@@ -481,7 +729,7 @@
       btn.textContent = genre;
       btn.addEventListener("click", () => {
         closeStoryOverlay({ pushHistory: false });
-        applyFilter({ genre: slug, venue: "", author: "" });
+        applyFilter({ genre: slug, venues: [], author: "" });
       });
       overlayGenres.appendChild(btn);
     });
@@ -501,7 +749,7 @@
       btn.textContent = venue;
       btn.addEventListener("click", () => {
         closeStoryOverlay({ pushHistory: false });
-        applyFilter({ genre: "", venue: slug, author: "" });
+        applyFilter({ genre: "", venues: [slug], author: "" });
       });
       overlayRejections.appendChild(btn);
     });
@@ -531,16 +779,16 @@
       bioBtn.textContent = "VIEW AUTHOR CONSTELLATION ✦";
       bioBtn.addEventListener("click", () => {
         closeStoryOverlay({ pushHistory: false });
-        applyFilter({ genre: "", venue: "", author: story.authorId });
+        applyFilter({ genre: "", venues: [], author: story.authorId });
       });
       bioWrap.appendChild(bioBtn);
 
       overlayFooter.appendChild(bioWrap);
     }
 
-    overlayScroll.scrollTop = 0;
-    overlayProgress.style.width = "0%";
+    // Unhide BEFORE resetting scrollTop so layout exists and browser honors scrollTop = 0
     overlay.hidden = false;
+    resetOverlayScroll();
 
     if (pushHistory && window.location.pathname !== story.url) {
       window.history.pushState({ storySlug: story.slug, filter: { ...filter } }, "", story.url);
@@ -549,6 +797,8 @@
 
   function closeStoryOverlay({ pushHistory = true } = {}) {
     activeStorySlug = "";
+    overlayScroll.scrollTop = 0;
+    overlayProgress.style.width = "0%";
     overlay.hidden = true;
     if (pushHistory) {
       const returnUrl = buildFilterUrl();
@@ -567,19 +817,19 @@
     const genreBtn = event.target.closest("[data-filter-genre]");
     if (genreBtn) {
       closeStoryOverlay({ pushHistory: false });
-      applyFilter({ genre: genreBtn.dataset.filterGenre, venue: "", author: "" });
+      applyFilter({ genre: genreBtn.dataset.filterGenre, venues: [], author: "" });
       return;
     }
     const venueBtn = event.target.closest("[data-filter-venue]");
     if (venueBtn) {
       closeStoryOverlay({ pushHistory: false });
-      applyFilter({ genre: "", venue: venueBtn.dataset.filterVenue, author: "" });
+      applyFilter({ genre: "", venues: [venueBtn.dataset.filterVenue], author: "" });
       return;
     }
     const authorBtn = event.target.closest("[data-filter-author]");
     if (authorBtn) {
       closeStoryOverlay({ pushHistory: false });
-      applyFilter({ genre: "", venue: "", author: authorBtn.dataset.filterAuthor });
+      applyFilter({ genre: "", venues: [], author: authorBtn.dataset.filterAuthor });
     }
   });
 
@@ -606,6 +856,9 @@
 
   overlayShareBtn.addEventListener("click", () => copyUrlWithFeedback(overlayShareBtn));
   constellationShareBtn.addEventListener("click", () => copyUrlWithFeedback(constellationShareBtn));
+  if (constellationRecenterBtn) {
+    constellationRecenterBtn.addEventListener("click", () => focusConstellation());
+  }
 
   overlayNextBtn.addEventListener("click", () => {
     const pool = getMatchingStories();
@@ -633,13 +886,9 @@
   function drawConstellationLines(matchingProjected) {
     if (matchingProjected.length < 2) return;
 
-    // Limit to closest 36 visible matching stars for clean Asteroids constellation webs
-    const nodes = matchingProjected
-      .slice()
-      .sort((a, b) => a.dz - b.dz)
-      .slice(0, 36);
+    const nodes = matchingProjected.slice().sort((a, b) => a.dz - b.dz);
 
-    // Prim's Minimum Spanning Tree in 3D space -> iconic clean constellation skeleton
+    // Prim's Minimum Spanning Tree in 3D space -> clean finite constellation skeleton
     const visited = new Set([0]);
     const edges = [];
 
@@ -665,16 +914,14 @@
 
       if (bestV === -1) break;
       visited.add(bestV);
-      if (Math.sqrt(bestDist) < SECTOR_SIZE * 0.9) {
-        edges.push([nodes[bestU], nodes[bestV]]);
-      }
+      edges.push([nodes[bestU], nodes[bestV]]);
     }
 
     ctx.save();
-    ctx.lineWidth = 1;
+    ctx.lineWidth = 1.1;
     ctx.setLineDash([4, 5]);
     for (const [a, b] of edges) {
-      const alpha = Math.min(a.depthAlpha, b.depthAlpha) * 0.62;
+      const alpha = Math.min(a.depthAlpha, b.depthAlpha) * 0.68;
       if (alpha <= 0.04) continue;
       ctx.strokeStyle = `rgba(255, 138, 92, ${alpha.toFixed(3)})`;
       ctx.beginPath();
@@ -687,7 +934,7 @@
 
   function drawStar(star, time, isHovered, isFilteredActive) {
     const { sx, sy, radius, depthAlpha, slot, matched } = star;
-    const dimFactor = isFilteredActive && !matched ? 0.16 : 1;
+    const dimFactor = isFilteredActive && !matched ? 0.14 : 1;
     const alpha = depthAlpha * dimFactor;
     if (alpha < 0.02) return;
 
@@ -699,7 +946,7 @@
 
     // Subtle red-dwarf radial halo
     if (r > 1.3 && (!isFilteredActive || matched)) {
-      const glowR = r * (matched && isFilteredActive ? 4.4 : 3.2);
+      const glowR = r * (matched && isFilteredActive ? 4.6 : 3.2);
       const grad = ctx.createRadialGradient(sx, sy, 0, sx, sy, glowR);
       grad.addColorStop(0, slot.palette.glow);
       grad.addColorStop(1, "rgba(255, 94, 66, 0)");
@@ -746,32 +993,27 @@
     ctx.arc(sx, sy, Math.max(1.1, r * 0.72), 0, Math.PI * 2);
     ctx.fill();
 
-    // Hover / Close-proximity Asteroids target reticle + label
+    // Hover Asteroids target reticle + callout label
     if (isHovered) {
       const box = Math.max(15, r * 3.1);
       const corner = 5;
       ctx.strokeStyle = "#ff9a62";
       ctx.lineWidth = 1.25;
       ctx.beginPath();
-      // Top-left
       ctx.moveTo(sx - box, sy - box + corner);
       ctx.lineTo(sx - box, sy - box);
       ctx.lineTo(sx - box + corner, sy - box);
-      // Top-right
       ctx.moveTo(sx + box - corner, sy - box);
       ctx.lineTo(sx + box, sy - box);
       ctx.lineTo(sx + box, sy - box + corner);
-      // Bottom-right
       ctx.moveTo(sx + box, sy + box - corner);
       ctx.lineTo(sx + box, sy + box);
       ctx.lineTo(sx + box - corner, sy + box);
-      // Bottom-left
       ctx.moveTo(sx - box + corner, sy + box);
       ctx.lineTo(sx - box, sy + box);
       ctx.lineTo(sx - box, sy + box - corner);
       ctx.stroke();
 
-      // Callout label
       const titleText = slot.story.title.toUpperCase();
       const subText = `${slot.story.authorName} · ${slot.story.wordCount}W · ${(slot.story.rejectedBy || []).length} REJ`;
 
@@ -807,9 +1049,8 @@
   }
 
   function stepPhysics() {
-    // Keyboard flight controls (only when overlay and inputs aren't focused)
     const activeTag = document.activeElement ? document.activeElement.tagName : "";
-    const typing = activeTag === "INPUT" || activeTag === "TEXTAREA" || !overlay.hidden;
+    const typing = activeTag === "INPUT" || activeTag === "TEXTAREA" || isAnyModalOpen();
 
     if (!typing) {
       const panAccel = 2.6;
@@ -841,9 +1082,9 @@
     }
 
     if (camera.target) {
-      camera.x += (camera.target.x - camera.x) * 0.08;
-      camera.y += (camera.target.y - camera.y) * 0.08;
-      camera.z += (camera.target.z - camera.z) * 0.08;
+      camera.x += (camera.target.x - camera.x) * 0.085;
+      camera.y += (camera.target.y - camera.y) * 0.085;
+      camera.z += (camera.target.z - camera.z) * 0.085;
       if (
         Math.abs(camera.target.x - camera.x) < 2 &&
         Math.abs(camera.target.y - camera.y) < 2 &&
@@ -852,8 +1093,8 @@
         camera.target = null;
       }
     } else {
-      // Very gentle ambient drift when overlay is open or idle
-      const idleDrift = overlay.hidden ? 0.14 : 0.25;
+      // Hold camera steady when viewing a finite constellation so it doesn't drift past you
+      const idleDrift = hasActiveFilter() ? 0 : isAnyModalOpen() ? 0.25 : 0.14;
       camera.x += camera.vx;
       camera.y += camera.vy;
       camera.z += camera.vz + idleDrift;
@@ -861,6 +1102,37 @@
       camera.vy *= 0.91;
       camera.vz *= 0.90;
     }
+  }
+
+  function projectStarInstance(slot, wx, wy, wz, matched, cx, cy, maxZLimit) {
+    const dz = wz - camera.z;
+    if (dz < MIN_Z || dz > maxZLimit) return null;
+
+    const dx = wx - camera.x;
+    const dy = wy - camera.y;
+    const scale = FOCAL_LENGTH / dz;
+    const sx = cx + dx * scale;
+    const sy = cy + dy * scale;
+
+    if (sx < -80 || sx > width + 80 || sy < -80 || sy > height + 80) return null;
+
+    const radius = Math.max(1.2, slot.baseRadius * scale);
+    const farFade = Math.max(0, Math.min(1, (maxZLimit - dz) / 550));
+    const nearFade = Math.max(0, Math.min(1, (dz - MIN_Z) / 90));
+    const depthAlpha = farFade * nearFade;
+
+    return {
+      sx,
+      sy,
+      dz,
+      wx,
+      wy,
+      wz,
+      radius,
+      depthAlpha,
+      slot,
+      matched,
+    };
   }
 
   function render(time) {
@@ -892,7 +1164,7 @@
     }
     ctx.globalAlpha = 1;
 
-    // 2. Project tiled 3D sectors of story stars around the camera
+    // 2. Project stars
     const baseSX = Math.floor(camera.x / SECTOR_SIZE);
     const baseSY = Math.floor(camera.y / SECTOR_SIZE);
     const baseSZ = Math.floor(camera.z / SECTOR_SIZE);
@@ -901,53 +1173,66 @@
     const matchingProjected = [];
     const filterActive = hasActiveFilter();
 
-    for (let ox = -1; ox <= 1; ox++) {
-      for (let oy = -1; oy <= 1; oy++) {
-        for (let oz = 0; oz <= 2; oz++) {
-          const sxIdx = baseSX + ox;
-          const syIdx = baseSY + oy;
-          const szIdx = baseSZ + oz;
+    if (!filterActive) {
+      // Unfiltered mode: infinite repeating 3D starfield
+      for (let ox = -1; ox <= 1; ox++) {
+        for (let oy = -1; oy <= 1; oy++) {
+          for (let oz = 0; oz <= 2; oz++) {
+            const sxIdx = baseSX + ox;
+            const syIdx = baseSY + oy;
+            const szIdx = baseSZ + oz;
 
-          for (const slot of sectorSlots) {
-            const wx = sxIdx * SECTOR_SIZE + slot.x;
-            const wy = syIdx * SECTOR_SIZE + slot.y;
-            const wz = szIdx * SECTOR_SIZE + slot.z;
-
-            const dz = wz - camera.z;
-            if (dz < MIN_Z || dz > MAX_Z) continue;
-
-            const dx = wx - camera.x;
-            const dy = wy - camera.y;
-            const scale = FOCAL_LENGTH / dz;
-            const sx = cx + dx * scale;
-            const sy = cy + dy * scale;
-
-            if (sx < -80 || sx > width + 80 || sy < -80 || sy > height + 80) continue;
-
-            const radius = Math.max(1.2, slot.baseRadius * scale);
-            // Smooth fade-in near far plane & near camera plane
-            const farFade = Math.max(0, Math.min(1, (MAX_Z - dz) / 550));
-            const nearFade = Math.max(0, Math.min(1, (dz - MIN_Z) / 90));
-            const depthAlpha = farFade * nearFade;
-            const matched = storyMatchesFilter(slot.story);
-
-            const item = {
-              sx,
-              sy,
-              dz,
-              wx,
-              wy,
-              wz,
-              radius,
-              depthAlpha,
-              slot,
-              matched,
-            };
-            projected.push(item);
-            if (filterActive && matched) {
-              matchingProjected.push(item);
+            for (const slot of sectorSlots) {
+              const wx = sxIdx * SECTOR_SIZE + slot.x;
+              const wy = syIdx * SECTOR_SIZE + slot.y;
+              const wz = szIdx * SECTOR_SIZE + slot.z;
+              const item = projectStarInstance(slot, wx, wy, wz, true, cx, cy, MAX_Z);
+              if (item) projected.push(item);
             }
           }
+        }
+      }
+    } else {
+      // Filtered Constellation mode:
+      // A) Non-matching stars stay dimmed in the infinite background sky
+      for (let ox = -1; ox <= 1; ox++) {
+        for (let oy = -1; oy <= 1; oy++) {
+          for (let oz = 0; oz <= 2; oz++) {
+            const sxIdx = baseSX + ox;
+            const syIdx = baseSY + oy;
+            const szIdx = baseSZ + oz;
+
+            for (const slot of sectorSlots) {
+              if (storyMatchesFilter(slot.story)) continue; // Never duplicate matching stars!
+              const wx = sxIdx * SECTOR_SIZE + slot.x;
+              const wy = syIdx * SECTOR_SIZE + slot.y;
+              const wz = szIdx * SECTOR_SIZE + slot.z;
+              const item = projectStarInstance(slot, wx, wy, wz, false, cx, cy, MAX_Z);
+              if (item) projected.push(item);
+            }
+          }
+        }
+      }
+
+      // B) Matching stories appear EXACTLY ONCE at their single canonical 3D star coordinates
+      const matchingStories = getMatchingStories();
+      const constellationMaxZ = MAX_Z * 1.65;
+      for (const story of matchingStories) {
+        const slot = primarySlotBySlug.get(story.slug);
+        if (!slot) continue;
+        const item = projectStarInstance(
+          slot,
+          slot.x,
+          slot.y,
+          slot.z,
+          true,
+          cx,
+          cy,
+          constellationMaxZ
+        );
+        if (item) {
+          projected.push(item);
+          matchingProjected.push(item);
         }
       }
     }
@@ -960,12 +1245,13 @@
       drawConstellationLines(matchingProjected);
     }
 
-    // Hit-test hovered star (prefer closest star under cursor)
+    // Hit-test hovered star (prefer matching stars in constellation mode, then closest)
     hoveredStar = null;
-    if (overlay.hidden && !isDragging) {
+    if (!isAnyModalOpen() && !isDragging) {
+      const candidates = filterActive ? matchingProjected : projected;
       let bestHitDist = Infinity;
-      for (let i = projected.length - 1; i >= 0; i--) {
-        const star = projected[i];
+      for (let i = candidates.length - 1; i >= 0; i--) {
+        const star = candidates[i];
         const hitR = Math.max(16, star.radius * 2.6);
         const dist = Math.hypot(star.sx - pointerX, star.sy - pointerY);
         if (dist <= hitR && dist < bestHitDist) {
@@ -985,7 +1271,7 @@
       drawStar(hoveredStar, time, true, filterActive);
     }
 
-    lastRenderedStars = projected;
+    lastRenderedStars = filterActive ? matchingProjected : projected;
 
     // Update HUD telemetry coordinates
     if (coordXEl) coordXEl.textContent = formatCoord(camera.x);
@@ -999,7 +1285,7 @@
   // POINTER, WHEEL, TOUCH & KEYBOARD CONTROLS
   // =========================================================================
   canvas.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || isAnyModalOpen()) return;
     isDragging = true;
     dragDistance = 0;
     lastPointerX = event.clientX;
@@ -1031,8 +1317,7 @@
     isDragging = false;
     canvas.classList.remove("is-dragging");
 
-    // Treat short tap/click as star selection
-    if (dragDistance < 7 && event && event.target === canvas && overlay.hidden) {
+    if (dragDistance < 7 && event && event.target === canvas && !isAnyModalOpen()) {
       const clickX = event.clientX;
       const clickY = event.clientY;
       let clicked = null;
@@ -1060,16 +1345,14 @@
     canvas.classList.remove("is-dragging");
   });
 
-  // Wheel / trackpad: scroll flies in/out along Z; horizontal trackpad pans X
   canvas.addEventListener(
     "wheel",
     (event) => {
-      if (!overlay.hidden) return;
+      if (isAnyModalOpen()) return;
       event.preventDefault();
       camera.target = null;
 
       if (event.ctrlKey || Math.abs(event.deltaY) >= Math.abs(event.deltaX)) {
-        // Scroll down = zoom in (fly forward through Z), scroll up = pull back
         camera.vz += event.deltaY * 0.16;
       }
       if (Math.abs(event.deltaX) > 0) {
@@ -1079,10 +1362,10 @@
     { passive: false }
   );
 
-  // Two-finger pinch zoom on mobile
   canvas.addEventListener(
     "touchmove",
     (event) => {
+      if (isAnyModalOpen()) return;
       if (event.touches.length === 2) {
         event.preventDefault();
         const t0 = event.touches[0];
@@ -1103,7 +1386,9 @@
 
   window.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
-      if (!overlay.hidden) {
+      if (welcomeOverlay && !welcomeOverlay.hidden) {
+        closeWelcomeModal();
+      } else if (!overlay.hidden) {
         closeStoryOverlay();
       } else if (!constellationsDrawer.hidden) {
         constellationsDrawer.hidden = true;
@@ -1123,7 +1408,10 @@
     const opening = constellationsDrawer.hidden;
     constellationsDrawer.hidden = !opening;
     constellationsToggle.setAttribute("aria-expanded", String(opening));
-    if (opening) searchInput.focus();
+    // Only auto-focus search on fine-pointer desktops (prevents iOS Safari auto-zoom & keyboard popup on mobile)
+    if (opening && window.matchMedia && window.matchMedia("(pointer: fine)").matches) {
+      searchInput.focus();
+    }
   });
 
   drawerCloseBtn.addEventListener("click", () => {
@@ -1132,13 +1420,13 @@
   });
 
   constellationClearBtn.addEventListener("click", () => {
-    applyFilter({ genre: "", venue: "", author: "" }, { autoFocus: false });
+    applyFilter({ genre: "", venues: [], venueMode: "all", author: "" }, { autoFocus: false });
   });
 
   brandReset.addEventListener("click", (event) => {
     event.preventDefault();
     closeStoryOverlay({ pushHistory: false });
-    applyFilter({ genre: "", venue: "", author: "" }, { autoFocus: false });
+    applyFilter({ genre: "", venues: [], venueMode: "all", author: "" }, { autoFocus: false });
   });
 
   randomStarBtn.addEventListener("click", () => {
@@ -1225,17 +1513,28 @@
     const authorMatch = path.match(/^\/constellation\/author\/([^/]+)\/?$/);
 
     if (genreMatch) {
-      applyFilter({ genre: decodeURIComponent(genreMatch[1]), venue: "", author: "" }, { pushHistory: false });
+      applyFilter(
+        { genre: decodeURIComponent(genreMatch[1]), venues: [], author: "" },
+        { pushHistory: false }
+      );
     } else if (venueMatch) {
-      applyFilter({ genre: "", venue: decodeURIComponent(venueMatch[1]), author: "" }, { pushHistory: false });
+      applyFilter(
+        { genre: "", venues: [decodeURIComponent(venueMatch[1])], author: "" },
+        { pushHistory: false }
+      );
     } else if (authorMatch) {
-      applyFilter({ genre: "", venue: "", author: decodeURIComponent(authorMatch[1]) }, { pushHistory: false });
+      applyFilter(
+        { genre: "", venues: [], author: decodeURIComponent(authorMatch[1]) },
+        { pushHistory: false }
+      );
     } else {
       filter.genre = "";
-      filter.venue = "";
+      filter.venues = [];
+      filter.venueMode = "all";
       filter.author = "";
       parseQueryParamsIntoFilter();
       updateConstellationUI();
+      if (hasActiveFilter()) focusConstellation();
     }
   });
 
@@ -1267,7 +1566,18 @@
         openStoryOverlay(initial, { pushHistory: false });
       }
     } else if (hasActiveFilter()) {
-      focusNearestMatchingStar();
+      focusConstellation();
+    } else {
+      // Show landing welcome pop-up on first visit to `/`
+      let alreadySeen = false;
+      try {
+        alreadySeen = window.localStorage.getItem(WELCOME_STORAGE_KEY) === "1";
+      } catch {
+        alreadySeen = false;
+      }
+      if (!alreadySeen) {
+        openWelcomeModal();
+      }
     }
 
     window.requestAnimationFrame(render);

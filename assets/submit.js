@@ -31,9 +31,13 @@
   const tabPreview = document.getElementById("tab-preview");
   const previewBox = document.getElementById("story-preview");
 
+  const referralSourceInput = document.getElementById("referral-source");
+  const promoCodeInput = document.getElementById("promo-code");
   const rightsCheckbox = document.getElementById("rights-confirmed");
   const feeCheckbox = document.getElementById("fee-confirmed");
   const submitBtn = document.getElementById("submit-btn");
+  const defaultSubmitLabel =
+    (submitBtn && submitBtn.dataset.defaultLabel) || "PROCEED TO $3 PAYMENT →";
 
   let publications = [];
   const selectedVenues = []; // { name: string, isCustom: boolean }
@@ -55,15 +59,29 @@
 
   const urlParams = new URLSearchParams(window.location.search);
   if (urlParams.get("status") === "success") {
-    showStatus(
-      "Transmission received! Your $3 payment went through and your story is now in the editorial queue. We'll email you as soon as your star is live in the sky.",
-      "success"
-    );
+    if (urlParams.get("promo") === "1") {
+      showStatus(
+        "Promo code accepted! Your story has been submitted for free and is now in the editorial queue. We'll email you as soon as your star is live in the sky.",
+        "success"
+      );
+    } else {
+      showStatus(
+        "Transmission received! Your $3 payment went through and your story is now in the editorial queue. We'll email you as soon as your star is live in the sky.",
+        "success"
+      );
+    }
   } else if (urlParams.get("status") === "cancelled") {
     showStatus(
       "Checkout was cancelled — nothing was charged. You can review your submission below and try again anytime.",
       "error"
     );
+  }
+
+  if (promoCodeInput) {
+    promoCodeInput.addEventListener("input", () => {
+      const hasCode = promoCodeInput.value.trim().length > 0;
+      submitBtn.textContent = hasCode ? "SUBMIT WITH PROMO CODE →" : defaultSubmitLabel;
+    });
   }
 
   // =========================================================================
@@ -336,6 +354,9 @@
       return showStatus("Please confirm you understand the $3 submission fee is non-refundable.");
     }
 
+    const referralSource = referralSourceInput ? referralSourceInput.value.trim() : "";
+    const promoCode = promoCodeInput ? promoCodeInput.value.trim() : "";
+
     const payload = {
       title,
       authorName,
@@ -347,13 +368,15 @@
       suggestedPublications: selectedVenues.filter((v) => v.isCustom).map((v) => v.name),
       wordCount,
       markdown,
+      referralSource,
+      promoCode,
       rightsConfirmed: true,
       feeConfirmed: true,
     };
 
     const originalLabel = submitBtn.textContent;
     submitBtn.disabled = true;
-    submitBtn.textContent = "INITIALIZING CHECKOUT...";
+    submitBtn.textContent = promoCode ? "VERIFYING PROMO CODE..." : "INITIALIZING CHECKOUT...";
 
     try {
       const response = await fetch("/api/create-checkout", {
@@ -363,7 +386,19 @@
       });
 
       const data = await response.json().catch(() => ({}));
-      if (!response.ok || !data.checkoutUrl) {
+      if (!response.ok) {
+        throw new Error(
+          data.error ||
+            "Submission endpoint is not active yet. Deploy to Cloudflare Pages (or run `npm run cf:dev` with env vars) to process submissions."
+        );
+      }
+
+      if (data.freeSubmission && data.redirectUrl) {
+        window.location.href = data.redirectUrl;
+        return;
+      }
+
+      if (!data.checkoutUrl) {
         throw new Error(
           data.error ||
             "Checkout endpoint is not active yet. Deploy to Cloudflare Pages (or run `npm run cf:dev` with Stripe env vars) to process live $3 payments."

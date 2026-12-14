@@ -1,5 +1,14 @@
 import { countWords, jsonResponse, slugify } from "../_lib/utils.js";
 
+function parsePromoCodes(raw) {
+  return new Set(
+    String(raw || "")
+      .split(",")
+      .map((code) => code.trim().toUpperCase())
+      .filter(Boolean)
+  );
+}
+
 export async function onRequestPost(context) {
   const { request, env } = context;
 
@@ -27,6 +36,9 @@ export async function onRequestPost(context) {
     ? body.suggestedPublications.map((s) => String(s).trim()).filter(Boolean)
     : [];
   const markdown = String(body.markdown || "").trim();
+  const referralSource = String(body.referralSource || "").trim().slice(0, 100);
+  const referralDetail = String(body.referralDetail || "").trim().slice(0, 140);
+  const rawPromoCode = String(body.promoCode || "").trim().toUpperCase();
   const wordCount = countWords(markdown);
 
   if (!title) return jsonResponse({ error: "Story title is required." }, 400);
@@ -47,14 +59,27 @@ export async function onRequestPost(context) {
     return jsonResponse({ error: `Story exceeds the ${maxWords}-word limit (${wordCount} words).` }, 400);
   }
   if (!body.rightsConfirmed || !body.feeConfirmed) {
-    return jsonResponse({ error: "You must confirm rights and the non-refundable submission fee." }, 400);
+    return jsonResponse({ error: "You must confirm rights and the submission terms." }, 400);
   }
 
-  if (!env.DB || !env.STRIPE_SECRET_KEY) {
-    return jsonResponse(
-      { error: "Server is missing D1 database binding or STRIPE_SECRET_KEY." },
-      503
-    );
+  if (!env.DB) {
+    return jsonResponse({ error: "Server is missing D1 database binding (DB)." }, 503);
+  }
+
+  // Validate optional promo code before touching Stripe
+  let appliedPromoCode = "";
+  if (rawPromoCode) {
+    const validCodes = parsePromoCodes(env.PROMO_CODES);
+    if (!validCodes.has(rawPromoCode)) {
+      return jsonResponse(
+        {
+          error:
+            "Invalid promo code. Clear the promo code field to proceed with $3 checkout, or check your spelling.",
+        },
+        400
+      );
+    }
+    appliedPromoCode = rawPromoCode;
   }
 
   const submissionId = crypto.randomUUID();
@@ -75,7 +100,49 @@ export async function onRequestPost(context) {
 
   const siteUrl = (env.SITE_URL || new URL(request.url).origin).replace(/\/+$/, "");
 
-  // Create Stripe Checkout Session via REST API (no heavy SDK needed in Workers)
+  // Free submission via valid promo code -> skip Stripe and land directly in /admin queue!
+  if (appliedPromoCode) {
+    await env.DB.prepare(
+      `INSERT INTO submissions (
+        id, status, title, slug, author_id, author_name, email,
+        author_bio, author_website, genres_json, rejected_by_json,
+        suggested_publications_json, word_count, markdown,
+        referral_source, referral_detail, promo_code, stripe_session_id
+      ) VALUES (?, 'paid', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        submissionId,
+        title,
+        slug,
+        authorId,
+        authorName,
+        email,
+        authorBio,
+        authorWebsite,
+        JSON.stringify(genres),
+        JSON.stringify(rejectedBy),
+        JSON.stringify(suggestedPublications),
+        wordCount,
+        markdown,
+        referralSource,
+        referralDetail,
+        appliedPromoCode,
+        `promo:${appliedPromoCode}`
+      )
+      .run();
+
+    return jsonResponse({
+      freeSubmission: true,
+      redirectUrl: `${siteUrl}/submit/?status=success&promo=1`,
+      submissionId,
+    });
+  }
+
+  // Standard $3 Stripe Checkout flow
+  if (!env.STRIPE_SECRET_KEY) {
+    return jsonResponse({ error: "Server is missing STRIPE_SECRET_KEY." }, 503);
+  }
+
   const formBody = new URLSearchParams({
     mode: "payment",
     customer_email: email,
@@ -108,8 +175,9 @@ export async function onRequestPost(context) {
     `INSERT INTO submissions (
       id, status, title, slug, author_id, author_name, email,
       author_bio, author_website, genres_json, rejected_by_json,
-      suggested_publications_json, word_count, markdown, stripe_session_id
-    ) VALUES (?, 'pending_payment', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      suggested_publications_json, word_count, markdown,
+      referral_source, referral_detail, promo_code, stripe_session_id
+    ) VALUES (?, 'pending_payment', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)`
   )
     .bind(
       submissionId,
@@ -125,6 +193,8 @@ export async function onRequestPost(context) {
       JSON.stringify(suggestedPublications),
       wordCount,
       markdown,
+      referralSource,
+      referralDetail,
       stripeData.id
     )
     .run();

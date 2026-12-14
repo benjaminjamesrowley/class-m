@@ -141,6 +141,29 @@ pageTitle: Submit a Story
         <div id="story-preview" class="md-preview-box story-prose" hidden></div>
       </div>
 
+      <!-- Referral Source (Marketing attribution) -->
+      <div class="form-field" style="margin-top: 18px;">
+        <label for="referral-source" class="form-label">Where did you hear about Class-M? (Optional)</label>
+        <select id="referral-source" name="referralSource" class="retro-select">
+          <option value="">Select one...</option>
+          <option value="Substack">Substack</option>
+          <option value="Instagram">Instagram</option>
+          <option value="Influencer / Writer recommendation">Influencer / Writer recommendation</option>
+          <option value="Friend / Word of mouth">Friend / Word of mouth</option>
+          <option value="Another Class-M story or author">Another Class-M story or author</option>
+          <option value="Literary community / Forum / Reddit">Literary community / Forum / Reddit</option>
+          <option value="Search engine">Search engine</option>
+          <option value="Other">Other</option>
+        </select>
+      </div>
+
+      <!-- Optional Promo Code -->
+      <div class="form-field">
+        <label for="promo-code" class="form-label">Promo Code (Optional)</label>
+        <input id="promo-code" name="promoCode" type="text" class="retro-input" maxlength="40" autocomplete="off" placeholder="Have a free submission code? Enter it here">
+        <span class="form-hint">Valid promo codes waive the ${{ site.submissionFeeUsd }} fee and send your story straight to the editorial queue.</span>
+      </div>
+
       <!-- Confirmations -->
       <div class="form-field" style="margin-top: 22px;">
         <label class="checkbox-row">
@@ -154,14 +177,14 @@ pageTitle: Submit a Story
         <label class="checkbox-row">
           <input id="fee-confirmed" name="feeConfirmed" type="checkbox" required>
           <span>
-            I understand the <strong>${{ site.submissionFeeUsd }} USD</strong> submission fee is
+            I understand the <strong>${{ site.submissionFeeUsd }} USD</strong> submission fee (waived with a valid promo code) is
             <strong>non-refundable</strong>, and that Class-M reserves the right to decline spam, plagiarism, or abusive content. *
           </span>
         </label>
       </div>
 
       <div class="subpage-actions">
-        <button type="submit" id="submit-btn" class="hud-btn hud-btn--accent" style="padding: 10px 18px; font-size: 0.8rem;">
+        <button type="submit" id="submit-btn" class="hud-btn hud-btn--accent" data-default-label="PROCEED TO ${{ site.submissionFeeUsd }} PAYMENT →" style="padding: 10px 18px; font-size: 0.8rem;">
           PROCEED TO ${{ site.submissionFeeUsd }} PAYMENT →
         </button>
       </div>

@@ -29,7 +29,7 @@
       <button type="button" class="hud-btn" id="random-star-btn" title="Jump to a random star">
         WARP RANDOM
       </button>
-      <a href="/submit/" class="hud-btn hud-btn--accent">SUBMIT (${{ site.submissionFeeUsd }})</a>
+      <a href="/submit/" class="hud-btn hud-btn--accent">SUBMIT</a>
       <a href="/about/" class="hud-btn">ABOUT</a>
     </nav>
   </header>
@@ -42,6 +42,7 @@
       <span id="constellation-count" class="constellation-count"></span>
     </div>
     <div class="constellation-banner-actions">
+      <button type="button" class="hud-btn hud-btn--small" id="constellation-recenter-btn">RECENTER</button>
       <button type="button" class="hud-btn hud-btn--small" id="constellation-share-btn">COPY LINK</button>
       <button type="button" class="hud-btn hud-btn--small" id="constellation-clear-btn">CLEAR ×</button>
     </div>
@@ -72,7 +73,12 @@
     </div>
 
     <div class="drawer-section">
-      <div class="drawer-label">REJECTED BY</div>
+      <div class="drawer-label-row">
+        <span class="drawer-label">REJECTED BY (MULTI-SELECT)</span>
+        <button type="button" class="hud-btn hud-btn--tiny" id="venue-match-mode-btn" hidden title="Switch between matching all selected journals or any of them">
+          MATCH: ALL
+        </button>
+      </div>
       <input
         id="venue-filter-search"
         type="search"
@@ -106,6 +112,7 @@
     </div>
 
     <div class="hud-zoom-controls">
+      <button type="button" class="hud-btn hud-btn--small" id="welcome-open-btn" aria-label="Show Class-M guide" title="About Class-M & controls">?</button>
       <button type="button" class="hud-btn hud-btn--small" id="zoom-out-btn" aria-label="Zoom out">−</button>
       <button type="button" class="hud-btn hud-btn--small" id="zoom-in-btn" aria-label="Zoom in">+</button>
     </div>
@@ -129,7 +136,7 @@
           <span id="overlay-star-id">CLASS-M // {{ initialStorySlug | upper if initialStorySlug else 'SIGNAL' }}</span>
         </div>
         <div class="story-modal-actions">
-          <button type="button" class="hud-btn hud-btn--small" id="overlay-share-btn">SHARE</button>
+          <button type="button" class="hud-btn hud-btn--small" id="overlay-share-btn">COPY STORY LINK</button>
           <button type="button" class="hud-btn hud-btn--small" id="overlay-next-btn">NEXT STAR →</button>
           <button type="button" class="icon-btn" id="overlay-close-btn" aria-label="Return to starfield">×</button>
         </div>
@@ -192,6 +199,52 @@
           <a href="{{ site.substackUrl }}" target="_blank" rel="noopener noreferrer">Follow the Class-M Substack dispatch →</a>
         </div>
       </article>
+    </div>
+  </div>
+
+  <!-- Landing Page Welcome / Concept Modal -->
+  <div
+    id="welcome-overlay"
+    class="story-overlay welcome-overlay"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="welcome-title"
+    hidden
+  >
+    <div class="welcome-modal">
+      <div class="story-modal-header">
+        <div class="story-modal-coords">
+          <span class="red-dwarf-dot" aria-hidden="true"></span>
+          <span>CLASS-M // SIGNAL BRIEFING</span>
+        </div>
+        <div class="story-modal-actions">
+          <button type="button" class="icon-btn" id="welcome-close-btn" aria-label="Close welcome briefing">×</button>
+        </div>
+      </div>
+
+      <div class="welcome-modal-body">
+        <p class="eyebrow">SPECTRAL CLASSIFICATION // M-TYPE</p>
+        <h1 id="welcome-title" class="welcome-title">A Sky for the Stories No One Else Wanted</h1>
+        <p class="welcome-copy">
+          In astronomy, <strong>Class-M stars</strong> are red dwarfs: they make up most of the galaxy, yet our view of the night sky is dominated by the handful of giants that shine the brightest.
+        </p>
+        <p class="welcome-copy">
+          Every star floating in this 3D archive is a short story rejected by at least <strong>{{ site.minRejections }} publications</strong>. Drift through the field, filter by genre or the magazines that said no to reveal constellations, and click any star to read.
+        </p>
+
+        <ul class="welcome-legend">
+          <li><strong>PAN &amp; FLY:</strong> Drag or use arrow keys to pan; scroll, pinch, or press <code>+</code>/<code>−</code> to zoom in 3D.</li>
+          <li><strong>READ THE STARS:</strong> Larger stars are longer stories; orbital vector rings mark deeper rejection histories.</li>
+          <li><strong>CONSTELLATIONS:</strong> Open <em>Constellations</em> to filter by genre, author, or multiple publications.</li>
+        </ul>
+
+        <div class="welcome-actions">
+          <button type="button" class="hud-btn hud-btn--accent welcome-cta" id="welcome-enter-btn">
+            ENTER THE STARFIELD ✦
+          </button>
+          <a href="/submit/" class="hud-btn">SUBMIT A STORY</a>
+        </div>
+      </div>
     </div>
   </div>
 </div>

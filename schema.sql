@@ -13,6 +13,9 @@ CREATE TABLE IF NOT EXISTS submissions (
   suggested_publications_json TEXT NOT NULL DEFAULT '[]',
   word_count INTEGER NOT NULL,
   markdown TEXT NOT NULL,
+  referral_source TEXT DEFAULT '',
+  referral_detail TEXT DEFAULT '',
+  promo_code TEXT DEFAULT '',
   stripe_session_id TEXT,
   published_url TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -22,3 +25,4 @@ CREATE TABLE IF NOT EXISTS submissions (
 
 CREATE INDEX IF NOT EXISTS idx_submissions_status ON submissions(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_submissions_email ON submissions(email);
+CREATE INDEX IF NOT EXISTS idx_submissions_referral ON submissions(referral_source);

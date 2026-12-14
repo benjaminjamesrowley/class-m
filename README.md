@@ -42,6 +42,7 @@ Open `http://localhost:8080` to explore the 3D starfield, constellations, story 
    - `RESEND_API_KEY`
    - `EMAIL_FROM` (e.g. `Class-M <hello@yourdomain.com>`)
    - `SITE_URL` (e.g. `https://yourdomain.com`)
+   - `PROMO_CODES` (optional comma-separated list of free submission / testing codes, e.g. `FOUNDING,TESTFREE`)
 4. Lock down `/admin` and `/api/admin/*` in **Cloudflare Zero Trust → Access → Applications** with your email address.
 
 ## Customization Notes
