@@ -80,8 +80,10 @@
     target: null, // Optional { x, y, z } glide target
   };
 
-  // Pointer & interaction state
+  // Pointer & multi-touch interaction state
+  const activePointers = new Map(); // pointerId -> { x, y }
   let isDragging = false;
+  let wasPinching = false;
   let dragDistance = 0;
   let lastPointerX = 0;
   let lastPointerY = 0;
@@ -90,6 +92,7 @@
   let hoveredStar = null;
   let lastRenderedStars = [];
   let activePinchDist = null;
+  let lastPinchMid = null;
   const pressedKeys = new Set();
 
   // Catalog & filter state
@@ -1282,23 +1285,84 @@
   }
 
   // =========================================================================
-  // POINTER, WHEEL, TOUCH & KEYBOARD CONTROLS
+  // POINTER, MULTI-TOUCH PINCH, WHEEL & KEYBOARD CONTROLS
   // =========================================================================
+  function getPinchMetrics() {
+    const pts = Array.from(activePointers.values());
+    const p0 = pts[0];
+    const p1 = pts[1];
+    return {
+      dist: Math.hypot(p1.x - p0.x, p1.y - p0.y),
+      midX: (p0.x + p1.x) * 0.5,
+      midY: (p0.y + p1.y) * 0.5,
+    };
+  }
+
+  function clamp(value, min, max) {
+    return Math.max(min, Math.min(max, value));
+  }
+
   canvas.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || isAnyModalOpen()) return;
-    isDragging = true;
-    dragDistance = 0;
-    lastPointerX = event.clientX;
-    lastPointerY = event.clientY;
+    if ((event.pointerType === "mouse" && event.button !== 0) || isAnyModalOpen()) return;
+
+    activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     camera.target = null;
-    canvas.classList.add("is-dragging");
+
+    if (activePointers.size === 1) {
+      isDragging = true;
+      wasPinching = false;
+      dragDistance = 0;
+      lastPointerX = event.clientX;
+      lastPointerY = event.clientY;
+      activePinchDist = null;
+      lastPinchMid = null;
+      canvas.classList.add("is-dragging");
+    } else if (activePointers.size === 2) {
+      // Enter clean 2-finger pinch mode: stop single-finger pan momentum
+      isDragging = false;
+      wasPinching = true;
+      camera.vx = 0;
+      camera.vy = 0;
+      const metrics = getPinchMetrics();
+      activePinchDist = metrics.dist;
+      lastPinchMid = { x: metrics.midX, y: metrics.midY };
+    }
   });
 
   window.addEventListener("pointermove", (event) => {
-    pointerX = event.clientX;
-    pointerY = event.clientY;
+    if (event.pointerType === "mouse") {
+      pointerX = event.clientX;
+      pointerY = event.clientY;
+    }
 
-    if (!isDragging) return;
+    if (!activePointers.has(event.pointerId)) return;
+    activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+    // Two-finger pinch zoom + stable midpoint pan (no finger-fighting jitter)
+    if (activePointers.size === 2) {
+      const metrics = getPinchMetrics();
+      if (activePinchDist !== null && lastPinchMid !== null) {
+        const deltaDist = clamp(metrics.dist - activePinchDist, -60, 60);
+        const dMidX = clamp(metrics.midX - lastPinchMid.x, -60, 60);
+        const dMidY = clamp(metrics.midY - lastPinchMid.y, -60, 60);
+
+        // Spread fingers apart -> fly forward (+Z); pinch together -> pull back (-Z)
+        camera.z += deltaDist * 2.2;
+        camera.vz = clamp(deltaDist * 0.22, -18, 18);
+
+        // Keep midpoint gently anchored as you pinch
+        camera.x -= dMidX * 1.15;
+        camera.y -= dMidY * 1.15;
+        camera.vx = 0;
+        camera.vy = 0;
+      }
+      activePinchDist = metrics.dist;
+      lastPinchMid = { x: metrics.midX, y: metrics.midY };
+      return;
+    }
+
+    // Single-finger / mouse pan
+    if (!isDragging || activePointers.size !== 1) return;
     const dx = event.clientX - lastPointerX;
     const dy = event.clientY - lastPointerY;
     dragDistance += Math.hypot(dx, dy);
@@ -1312,12 +1376,39 @@
     lastPointerY = event.clientY;
   });
 
-  function stopDrag(event) {
-    if (!isDragging) return;
+  function handlePointerRelease(event, isCancel = false) {
+    if (!activePointers.has(event.pointerId)) return;
+    activePointers.delete(event.pointerId);
+
+    // Dropping from 2 fingers back to 1 finger: re-anchor cleanly with zero jump
+    if (activePointers.size === 1) {
+      const remaining = Array.from(activePointers.values())[0];
+      activePinchDist = null;
+      lastPinchMid = null;
+      lastPointerX = remaining.x;
+      lastPointerY = remaining.y;
+      camera.vx = 0;
+      camera.vy = 0;
+      isDragging = true;
+      return;
+    }
+
+    if (activePointers.size >= 2) {
+      const metrics = getPinchMetrics();
+      activePinchDist = metrics.dist;
+      lastPinchMid = { x: metrics.midX, y: metrics.midY };
+      return;
+    }
+
+    // All fingers / mouse button released
+    const shouldCheckTap = !isCancel && !wasPinching && isDragging && dragDistance < 8;
     isDragging = false;
+    wasPinching = false;
+    activePinchDist = null;
+    lastPinchMid = null;
     canvas.classList.remove("is-dragging");
 
-    if (dragDistance < 7 && event && event.target === canvas && !isAnyModalOpen()) {
+    if (shouldCheckTap && event.target === canvas && !isAnyModalOpen()) {
       const clickX = event.clientX;
       const clickY = event.clientY;
       let clicked = null;
@@ -1339,11 +1430,17 @@
     }
   }
 
-  window.addEventListener("pointerup", stopDrag);
-  window.addEventListener("pointercancel", () => {
-    isDragging = false;
-    canvas.classList.remove("is-dragging");
-  });
+  window.addEventListener("pointerup", (event) => handlePointerRelease(event, false));
+  window.addEventListener("pointercancel", (event) => handlePointerRelease(event, true));
+
+  // Prevent native iOS Safari gesture zoom / bounce on the starfield canvas
+  canvas.addEventListener(
+    "touchmove",
+    (event) => {
+      if (!isAnyModalOpen()) event.preventDefault();
+    },
+    { passive: false }
+  );
 
   canvas.addEventListener(
     "wheel",
@@ -1361,28 +1458,6 @@
     },
     { passive: false }
   );
-
-  canvas.addEventListener(
-    "touchmove",
-    (event) => {
-      if (isAnyModalOpen()) return;
-      if (event.touches.length === 2) {
-        event.preventDefault();
-        const t0 = event.touches[0];
-        const t1 = event.touches[1];
-        const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
-        if (activePinchDist !== null) {
-          camera.vz += (dist - activePinchDist) * 1.4;
-        }
-        activePinchDist = dist;
-      }
-    },
-    { passive: false }
-  );
-
-  canvas.addEventListener("touchend", () => {
-    activePinchDist = null;
-  });
 
   window.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
