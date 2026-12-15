@@ -8,11 +8,40 @@ import {
   jsonResponse,
   sendAuthorLiveEmail,
   slugify,
-} from "../../_lib/utils.js";
+} from "../lib/utils.js";
 
-export async function onRequestPost(context) {
-  const { request, env } = context;
+export async function handleAdminSubmissions(request, env) {
+  if (!isAdminAuthorized(request, env)) {
+    return jsonResponse({ error: "Unauthorized. Protect /admin with Cloudflare Access." }, 401);
+  }
 
+  if (!env.DB) {
+    return jsonResponse({ error: "D1 database binding (DB) is not configured." }, 503);
+  }
+
+  const url = new URL(request.url);
+  const status = url.searchParams.get("status") || "paid";
+  const allowed = new Set(["paid", "pending_payment", "published", "declined", "all"]);
+  const safeStatus = allowed.has(status) ? status : "paid";
+
+  const query =
+    safeStatus === "all"
+      ? env.DB.prepare("SELECT * FROM submissions ORDER BY created_at DESC LIMIT 100")
+      : env.DB.prepare("SELECT * FROM submissions WHERE status = ? ORDER BY created_at DESC LIMIT 100").bind(safeStatus);
+
+  const { results } = await query.all();
+
+  const items = (results || []).map((row) => ({
+    ...row,
+    genres: JSON.parse(row.genres_json || "[]"),
+    rejectedBy: JSON.parse(row.rejected_by_json || "[]"),
+    suggestedPublications: JSON.parse(row.suggested_publications_json || "[]"),
+  }));
+
+  return jsonResponse({ submissions: items });
+}
+
+export async function handleAdminPublish(request, env) {
   if (!isAdminAuthorized(request, env)) {
     return jsonResponse({ error: "Unauthorized." }, 401);
   }
@@ -34,7 +63,6 @@ export async function onRequestPost(context) {
   const existing = await env.DB.prepare("SELECT * FROM submissions WHERE id = ?").bind(id).first();
   if (!existing) return jsonResponse({ error: "Submission not found." }, 404);
 
-  // Allow editor edits from /admin before committing
   const title = String(body.title ?? existing.title).trim();
   const slug = slugify(body.slug || existing.slug || title);
   const authorId = slugify(body.authorId || existing.author_id || existing.author_name);
@@ -72,7 +100,7 @@ export async function onRequestPost(context) {
     existingStoryFile ? existingStoryFile.sha : null
   );
 
-  // 2. Create or update src/AuthorBios/<authorId>.md (matches website-magazine pattern)
+  // 2. Create or update src/AuthorBios/<authorId>.md
   const bioPath = `src/AuthorBios/${authorId}.md`;
   const existingBioFile = await githubGetFile(env, bioPath);
   if (authorBio || authorWebsite || !existingBioFile) {
@@ -142,7 +170,7 @@ export async function onRequestPost(context) {
     )
     .run();
 
-  // 5. Notify author via Resend
+  // 5. Notify author via Resend (gracefully skipped if RESEND_API_KEY is not set)
   let emailResult = null;
   try {
     emailResult = await sendAuthorLiveEmail(env, {
@@ -153,13 +181,52 @@ export async function onRequestPost(context) {
       rejectedBy,
     });
   } catch (err) {
-    console.error("Published to GitHub, but author email failed:", err);
-    emailResult = { error: err.message };
+    console.error(
+      JSON.stringify({
+        event: "publish_email_failed",
+        submissionId: id,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+    emailResult = { error: err instanceof Error ? err.message : String(err) };
   }
+
+  console.log(
+    JSON.stringify({
+      event: "submission_published",
+      submissionId: id,
+      slug,
+      storyUrl: liveStoryUrl,
+    })
+  );
 
   return jsonResponse({
     published: true,
     storyUrl: liveStoryUrl,
     emailResult,
   });
+}
+
+export async function handleAdminDecline(request, env) {
+  if (!isAdminAuthorized(request, env)) {
+    return jsonResponse({ error: "Unauthorized." }, 401);
+  }
+
+  if (!env.DB) {
+    return jsonResponse({ error: "D1 database binding (DB) is not configured." }, 503);
+  }
+
+  const body = await request.json().catch(() => ({}));
+  const id = String(body.id || "").trim();
+  if (!id) return jsonResponse({ error: "Submission id is required." }, 400);
+
+  await env.DB.prepare(
+    `UPDATE submissions SET status = 'declined', updated_at = datetime('now') WHERE id = ?`
+  )
+    .bind(id)
+    .run();
+
+  console.log(JSON.stringify({ event: "submission_declined", submissionId: id }));
+
+  return jsonResponse({ declined: true, id });
 }

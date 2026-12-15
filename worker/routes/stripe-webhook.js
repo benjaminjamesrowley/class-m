@@ -1,8 +1,6 @@
-import { jsonResponse, verifyStripeSignature } from "../_lib/utils.js";
+import { jsonResponse, verifyStripeSignature } from "../lib/utils.js";
 
-export async function onRequestPost(context) {
-  const { request, env } = context;
-
+export async function handleStripeWebhook(request, env) {
   if (!env.DB || !env.STRIPE_WEBHOOK_SECRET) {
     return jsonResponse({ error: "Webhook not configured." }, 503);
   }
@@ -12,6 +10,7 @@ export async function onRequestPost(context) {
   const valid = await verifyStripeSignature(rawBody, sigHeader, env.STRIPE_WEBHOOK_SECRET);
 
   if (!valid) {
+    console.error(JSON.stringify({ event: "stripe_webhook_invalid_signature" }));
     return jsonResponse({ error: "Invalid Stripe signature." }, 400);
   }
 
@@ -34,6 +33,14 @@ export async function onRequestPost(context) {
       )
         .bind(submissionId)
         .run();
+
+      console.log(
+        JSON.stringify({
+          event: "stripe_payment_confirmed",
+          submissionId,
+          stripeSessionId: session.id,
+        })
+      );
     }
   }
 

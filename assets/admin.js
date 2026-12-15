@@ -108,7 +108,7 @@
       submissions = data.submissions || [];
       renderQueue();
     } catch (err) {
-      queueList.innerHTML = `<p class="form-hint">Admin API unavailable (${err.message}). Run via Cloudflare Pages with D1 + Cloudflare Access.</p>`;
+      queueList.innerHTML = `<p class="form-hint">Admin API unavailable (${err.message}). Run via Cloudflare Workers with D1 + Cloudflare Access.</p>`;
     }
   }
 

@@ -1,17 +1,37 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "class-m",
-  "compatibility_date": "2026-12-13",
-  "pages_build_output_dir": "_site",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "assets": {
+    "directory": "./_site",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "none",
+    "run_worker_first": ["/api/*"]
+  },
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  },
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "class-m-submissions",
-      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+      "database_id": "910da4bf-ab71-42a1-acd7-9dff1acaed7c"
     }
   ],
   "vars": {
-    "SITE_URL": "https://class-m.org",
+    "GITHUB_REPO": "benjaminjamesrowley/class-m",
     "GITHUB_BRANCH": "main",
     "MAX_WORD_COUNT": "1000",
     "MIN_REJECTIONS": "3",

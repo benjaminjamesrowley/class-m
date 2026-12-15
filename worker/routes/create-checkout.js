@@ -1,4 +1,4 @@
-import { countWords, jsonResponse, slugify } from "../_lib/utils.js";
+import { countWords, jsonResponse, slugify } from "../lib/utils.js";
 
 function parsePromoCodes(raw) {
   return new Set(
@@ -9,9 +9,7 @@ function parsePromoCodes(raw) {
   );
 }
 
-export async function onRequestPost(context) {
-  const { request, env } = context;
-
+export async function handleCreateCheckout(request, env) {
   let body;
   try {
     body = await request.json();
@@ -100,7 +98,7 @@ export async function onRequestPost(context) {
 
   const siteUrl = (env.SITE_URL || new URL(request.url).origin).replace(/\/+$/, "");
 
-  // Free submission via valid promo code -> skip Stripe and land directly in /admin queue!
+  // Free submission via valid promo code -> skip Stripe and land directly in /admin queue
   if (appliedPromoCode) {
     await env.DB.prepare(
       `INSERT INTO submissions (
@@ -130,6 +128,15 @@ export async function onRequestPost(context) {
         `promo:${appliedPromoCode}`
       )
       .run();
+
+    console.log(
+      JSON.stringify({
+        event: "submission_created_promo",
+        submissionId,
+        promoCode: appliedPromoCode,
+        wordCount,
+      })
+    );
 
     return jsonResponse({
       freeSubmission: true,
@@ -167,7 +174,13 @@ export async function onRequestPost(context) {
 
   const stripeData = await stripeRes.json();
   if (!stripeRes.ok || !stripeData.url) {
-    console.error("Stripe checkout creation failed:", stripeData);
+    console.error(
+      JSON.stringify({
+        event: "stripe_checkout_failed",
+        status: stripeRes.status,
+        error: stripeData && stripeData.error ? stripeData.error.message : "unknown",
+      })
+    );
     return jsonResponse({ error: "Could not initialize Stripe checkout." }, 502);
   }
 
@@ -198,6 +211,15 @@ export async function onRequestPost(context) {
       stripeData.id
     )
     .run();
+
+  console.log(
+    JSON.stringify({
+      event: "submission_checkout_initialized",
+      submissionId,
+      stripeSessionId: stripeData.id,
+      wordCount,
+    })
+  );
 
   return jsonResponse({ checkoutUrl: stripeData.url, submissionId });
 }

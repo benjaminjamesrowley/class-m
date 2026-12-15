@@ -4,3 +4,4 @@ _site/
 .dev.vars
 .wrangler/
 .env
+AGENTS.md

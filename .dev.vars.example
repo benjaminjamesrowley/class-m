@@ -1,4 +1,4 @@
-# Copy this file to .dev.vars for local Cloudflare Pages Functions testing (`npm run cf:dev`)
+# Copy this file to .dev.vars for local Cloudflare Workers testing (`npm run cf:dev`)
 # Never commit .dev.vars!
 
 STRIPE_SECRET_KEY=sk_test_...
@@ -6,14 +6,13 @@ STRIPE_WEBHOOK_SECRET=whsec_...
 
 # GitHub Personal Access Token (fine-grained: Contents Read/Write on your class-m repo)
 GITHUB_TOKEN=github_pat_...
-GITHUB_REPO=your-username/class-m
-GITHUB_BRANCH=main
 
-# Resend API key for author "Your star is live!" notifications
+# Resend API key for author "Your star is live!" notifications (optional until custom domain is ready)
 RESEND_API_KEY=re_...
-EMAIL_FROM=Class-M <hello@class-m.org>
+EMAIL_FROM=Class-M <hello@yourdomain.com>
 
-SITE_URL=http://localhost:8788
+# Optional override; omit to auto-detect from the incoming request origin (localhost, *.workers.dev, or custom domain)
+# SITE_URL=http://localhost:8787
 
 # Comma-separated server-side promo codes for free submissions & admin testing
 PROMO_CODES=TESTFREE,FOUNDING

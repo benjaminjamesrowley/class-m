@@ -94,16 +94,27 @@ export function buildAuthorBioMarkdown({ authorId, authorName, authorWebsite, au
   return lines.join("\n");
 }
 
-// Web Crypto Stripe Webhook HMAC-SHA256 verification (zero external SDK required)
-export async function verifyStripeSignature(rawBody, sigHeader, secret) {
+// Web Crypto Stripe Webhook HMAC-SHA256 verification (with 5-minute replay tolerance)
+export async function verifyStripeSignature(rawBody, sigHeader, secret, toleranceSeconds = 300) {
   if (!sigHeader || !secret) return false;
-  const parts = Object.fromEntries(
-    sigHeader.split(",").map((kv) => {
-      const idx = kv.indexOf("=");
-      return [kv.slice(0, idx).trim(), kv.slice(idx + 1).trim()];
-    })
-  );
-  if (!parts.t || !parts.v1) return false;
+  let timestamp = null;
+  const signatures = [];
+
+  for (const part of sigHeader.split(",")) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key === "t") timestamp = val;
+    if (key === "v1" && val) signatures.push(val);
+  }
+
+  if (!timestamp || signatures.length === 0) return false;
+
+  const tsNum = Number(timestamp);
+  if (!Number.isFinite(tsNum)) return false;
+  const ageSeconds = Math.abs(Math.floor(Date.now() / 1000) - tsNum);
+  if (ageSeconds > toleranceSeconds) return false;
 
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey(
@@ -113,19 +124,22 @@ export async function verifyStripeSignature(rawBody, sigHeader, secret) {
     false,
     ["sign"]
   );
-  const signedPayload = `${parts.t}.${rawBody}`;
+  const signedPayload = `${timestamp}.${rawBody}`;
   const signatureBuffer = await crypto.subtle.sign("HMAC", key, encoder.encode(signedPayload));
   const expectedHex = Array.from(new Uint8Array(signatureBuffer))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
 
-  // Constant-time string comparison
-  if (expectedHex.length !== parts.v1.length) return false;
-  let mismatch = 0;
-  for (let i = 0; i < expectedHex.length; i++) {
-    mismatch |= expectedHex.charCodeAt(i) ^ parts.v1.charCodeAt(i);
+  // Constant-time comparison against any v1 signature in the header
+  for (const sig of signatures) {
+    if (expectedHex.length !== sig.length) continue;
+    let mismatch = 0;
+    for (let i = 0; i < expectedHex.length; i++) {
+      mismatch |= expectedHex.charCodeAt(i) ^ sig.charCodeAt(i);
+    }
+    if (mismatch === 0) return true;
   }
-  return mismatch === 0;
+  return false;
 }
 
 function toBase64Utf8(str) {

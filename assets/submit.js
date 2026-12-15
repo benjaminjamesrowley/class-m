@@ -389,7 +389,7 @@
       if (!response.ok) {
         throw new Error(
           data.error ||
-            "Submission endpoint is not active yet. Deploy to Cloudflare Pages (or run `npm run cf:dev` with env vars) to process submissions."
+            "Submission endpoint is not active yet. Deploy to Cloudflare Workers (or run `npm run cf:dev` with env vars) to process submissions."
         );
       }
 
@@ -401,7 +401,7 @@
       if (!data.checkoutUrl) {
         throw new Error(
           data.error ||
-            "Checkout endpoint is not active yet. Deploy to Cloudflare Pages (or run `npm run cf:dev` with Stripe env vars) to process live $3 payments."
+            "Checkout endpoint is not active yet. Deploy to Cloudflare Workers (or run `npm run cf:dev` with Stripe env vars) to process live $3 payments."
         );
       }
 
