@@ -41,6 +41,97 @@
 
   let publications = [];
   const selectedVenues = []; // { name: string, isCustom: boolean }
+  const DRAFT_KEY = "classm_submission_draft_v1";
+
+  function saveDraft() {
+    try {
+      const draft = {
+        title: titleInput.value,
+        authorName: authorNameInput.value,
+        email: emailInput.value,
+        authorBio: authorBioInput.value,
+        authorWebsite: authorWebsiteInput.value,
+        genres: getSelectedGenres(),
+        selectedVenues: selectedVenues.map((v) => ({ name: v.name, isCustom: Boolean(v.isCustom) })),
+        markdown: markdownInput.value,
+        referralSource: referralSourceInput ? referralSourceInput.value : "",
+        promoCode: promoCodeInput ? promoCodeInput.value : "",
+        rightsConfirmed: Boolean(rightsCheckbox.checked),
+        feeConfirmed: Boolean(feeCheckbox.checked),
+      };
+      window.sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+    } catch {
+      // Ignore storage restrictions (e.g. strict private browsing)
+    }
+  }
+
+  function clearDraft() {
+    try {
+      window.sessionStorage.removeItem(DRAFT_KEY);
+    } catch {
+      // Ignore storage restrictions
+    }
+  }
+
+  function restoreDraft() {
+    let raw = null;
+    try {
+      raw = window.sessionStorage.getItem(DRAFT_KEY);
+    } catch {
+      return false;
+    }
+    if (!raw) return false;
+
+    try {
+      const draft = JSON.parse(raw);
+      if (!draft || typeof draft !== "object") return false;
+
+      if (typeof draft.title === "string") titleInput.value = draft.title;
+      if (typeof draft.authorName === "string") authorNameInput.value = draft.authorName;
+      if (typeof draft.email === "string") emailInput.value = draft.email;
+      if (typeof draft.authorBio === "string") authorBioInput.value = draft.authorBio;
+      if (typeof draft.authorWebsite === "string") authorWebsiteInput.value = draft.authorWebsite;
+      if (typeof draft.markdown === "string") markdownInput.value = draft.markdown;
+      if (referralSourceInput && typeof draft.referralSource === "string") {
+        referralSourceInput.value = draft.referralSource;
+      }
+      if (promoCodeInput && typeof draft.promoCode === "string") {
+        promoCodeInput.value = draft.promoCode;
+        const hasCode = promoCodeInput.value.trim().length > 0;
+        submitBtn.textContent = hasCode ? "SUBMIT WITH PROMO CODE →" : defaultSubmitLabel;
+      }
+      if (typeof draft.rightsConfirmed === "boolean") rightsCheckbox.checked = draft.rightsConfirmed;
+      if (typeof draft.feeConfirmed === "boolean") feeCheckbox.checked = draft.feeConfirmed;
+
+      if (Array.isArray(draft.genres)) {
+        const genreSet = new Set(draft.genres);
+        genrePicker.querySelectorAll(".genre-option").forEach((label) => {
+          const input = label.querySelector("input");
+          if (!input) return;
+          input.checked = genreSet.has(input.value);
+          label.classList.toggle("is-selected", input.checked);
+        });
+        genreCounter.textContent = `${getSelectedGenres().length} / ${MAX_GENRES}`;
+      }
+
+      if (Array.isArray(draft.selectedVenues)) {
+        selectedVenues.length = 0;
+        draft.selectedVenues.forEach((v) => {
+          if (v && typeof v.name === "string" && v.name.trim()) {
+            selectedVenues.push({ name: v.name.trim(), isCustom: Boolean(v.isCustom) });
+          }
+        });
+        renderSelectedVenues();
+      }
+
+      updateWordCount();
+      return true;
+    } catch {
+      return false;
+    } finally {
+      clearDraft();
+    }
+  }
 
   // =========================================================================
   // STATUS MESSAGES (including Stripe Checkout return URLs)
@@ -58,7 +149,9 @@
   }
 
   const urlParams = new URLSearchParams(window.location.search);
-  if (urlParams.get("status") === "success") {
+  const returnStatus = urlParams.get("status");
+  if (returnStatus === "success") {
+    clearDraft();
     if (urlParams.get("promo") === "1") {
       showStatus(
         "Promo code accepted! Your story has been submitted for free and is now in the editorial queue. We'll email you as soon as your star is live in the sky.",
@@ -70,9 +163,9 @@
         "success"
       );
     }
-  } else if (urlParams.get("status") === "cancelled") {
+  } else if (returnStatus === "cancelled") {
     showStatus(
-      "Checkout was cancelled — nothing was charged. You can review your submission below and try again anytime.",
+      "Checkout was cancelled — nothing was charged. Your draft has been restored below so you can review and try again anytime.",
       "error"
     );
   }
@@ -394,6 +487,7 @@
       }
 
       if (data.freeSubmission && data.redirectUrl) {
+        clearDraft();
         window.location.href = data.redirectUrl;
         return;
       }
@@ -405,6 +499,8 @@
         );
       }
 
+      // Preserve form state in sessionStorage only across the Stripe redirect
+      saveDraft();
       window.location.href = data.checkoutUrl;
     } catch (err) {
       showStatus(err.message, "error");
@@ -412,4 +508,9 @@
       submitBtn.textContent = originalLabel;
     }
   });
+
+  // Restore saved draft if returning from a cancelled checkout or Back navigation
+  if (returnStatus !== "success") {
+    restoreDraft();
+  }
 })();

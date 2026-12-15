@@ -4,6 +4,13 @@
   const emptyMsg = document.getElementById("admin-empty-msg");
   const editForm = document.getElementById("admin-edit-form");
 
+  const authGate = document.getElementById("admin-auth-gate");
+  const authForm = document.getElementById("admin-auth-form");
+  const passphraseInput = document.getElementById("admin-passphrase-input");
+  const unlockBtn = document.getElementById("admin-unlock-btn");
+  const lockBtn = document.getElementById("admin-lock-btn");
+  const workspace = document.getElementById("admin-workspace");
+
   const editId = document.getElementById("edit-id");
   const editMetaPills = document.getElementById("edit-meta-pills");
   const editTitle = document.getElementById("edit-title");
@@ -24,8 +31,38 @@
 
   if (!queueList || !editForm) return;
 
+  const TOKEN_KEY = "classm_admin_token";
   let currentStatus = "paid";
   let submissions = [];
+
+  function getStoredToken() {
+    try {
+      return window.sessionStorage.getItem(TOKEN_KEY) || "";
+    } catch {
+      return "";
+    }
+  }
+
+  function setStoredToken(token) {
+    try {
+      if (token) {
+        window.sessionStorage.setItem(TOKEN_KEY, token);
+      } else {
+        window.sessionStorage.removeItem(TOKEN_KEY);
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+  }
+
+  function buildAuthHeaders(extra = {}) {
+    const headers = { ...extra };
+    const token = getStoredToken();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    return headers;
+  }
 
   function showStatus(message, type = "error") {
     statusBox.textContent = message;
@@ -35,6 +72,27 @@
 
   function clearStatus() {
     statusBox.hidden = true;
+  }
+
+  function showAuthGate(errorMessage = "") {
+    if (workspace) workspace.hidden = true;
+    if (authGate) authGate.hidden = false;
+    if (lockBtn) lockBtn.hidden = true;
+    if (errorMessage) {
+      showStatus(errorMessage, "error");
+    } else {
+      clearStatus();
+    }
+    if (passphraseInput) {
+      passphraseInput.value = "";
+      passphraseInput.focus();
+    }
+  }
+
+  function showWorkspace() {
+    if (authGate) authGate.hidden = true;
+    if (workspace) workspace.hidden = false;
+    if (lockBtn) lockBtn.hidden = !getStoredToken();
   }
 
   function loadSubmissionIntoEditor(item) {
@@ -47,7 +105,11 @@
       editMetaPills.replaceChildren();
       const paymentPill = document.createElement("span");
       paymentPill.className = "tag-chip tag-chip--genre";
-      paymentPill.textContent = item.promo_code ? `PROMO: ${item.promo_code}` : "PAID $3";
+      if (item.status === "pending_payment") {
+        paymentPill.textContent = "PENDING PAYMENT";
+      } else {
+        paymentPill.textContent = item.promo_code ? `PROMO: ${item.promo_code}` : "PAID $3";
+      }
       editMetaPills.appendChild(paymentPill);
 
       if (item.email) {
@@ -95,27 +157,53 @@
     }
   }
 
-  async function fetchQueue(status) {
+  async function fetchQueue(status, { fromLogin = false } = {}) {
     currentStatus = status;
-    queueList.innerHTML = `<p class="form-hint">Loading...</p>`;
+    queueList.replaceChildren();
+    const loadingEl = document.createElement("p");
+    loadingEl.className = "form-hint";
+    loadingEl.textContent = "Loading...";
+    queueList.appendChild(loadingEl);
 
     try {
-      const res = await fetch(`/api/admin/submissions?status=${encodeURIComponent(status)}`);
+      const res = await fetch(`/api/admin/submissions?status=${encodeURIComponent(status)}`, {
+        headers: buildAuthHeaders(),
+      });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        const hadToken = Boolean(getStoredToken());
+        setStoredToken("");
+        showAuthGate(
+          fromLogin || hadToken ? "Invalid admin passphrase. Please try again." : ""
+        );
+        return false;
+      }
       if (!res.ok) {
         throw new Error(data.error || `HTTP ${res.status}`);
       }
+      showWorkspace();
+      if (fromLogin) clearStatus();
       submissions = data.submissions || [];
       renderQueue();
+      return true;
     } catch (err) {
-      queueList.innerHTML = `<p class="form-hint">Admin API unavailable (${err.message}). Run via Cloudflare Workers with D1 + Cloudflare Access.</p>`;
+      showWorkspace();
+      queueList.replaceChildren();
+      const errEl = document.createElement("p");
+      errEl.className = "form-hint";
+      errEl.textContent = `Admin API unavailable (${err.message}). Run via Cloudflare Workers with D1 + ADMIN_SECRET or Cloudflare Access.`;
+      queueList.appendChild(errEl);
+      return false;
     }
   }
 
   function renderQueue() {
     queueList.replaceChildren();
     if (!submissions.length) {
-      queueList.innerHTML = `<p class="form-hint">No submissions in "${currentStatus}".</p>`;
+      const emptyEl = document.createElement("p");
+      emptyEl.className = "form-hint";
+      emptyEl.textContent = `No submissions in "${currentStatus}".`;
+      queueList.appendChild(emptyEl);
       return;
     }
 
@@ -128,14 +216,49 @@
       btn.style.alignItems = "flex-start";
       btn.style.textTransform = "none";
       btn.style.padding = "10px";
+
+      const titleEl = document.createElement("strong");
+      titleEl.textContent = item.title || "(Untitled)";
+
+      const metaEl = document.createElement("span");
+      metaEl.className = "form-hint";
       const badge = item.promo_code ? ` · PROMO:${item.promo_code}` : "";
       const ref = item.referral_source ? ` · via ${item.referral_source}` : "";
-      btn.innerHTML = `
-        <strong>${item.title}</strong>
-        <span class="form-hint">${item.author_name} · ${item.word_count}w · ${(item.rejectedBy || []).length} rej${badge}${ref}</span>
-      `;
+      metaEl.textContent = `${item.author_name} · ${item.word_count}w · ${(item.rejectedBy || []).length} rej${badge}${ref}`;
+
+      btn.appendChild(titleEl);
+      btn.appendChild(metaEl);
       btn.addEventListener("click", () => loadSubmissionIntoEditor(item));
       queueList.appendChild(btn);
+    });
+  }
+
+  if (authForm) {
+    authForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const token = (passphraseInput && passphraseInput.value.trim()) || "";
+      if (!token) return;
+
+      if (unlockBtn) {
+        unlockBtn.disabled = true;
+        unlockBtn.textContent = "VERIFYING...";
+      }
+      setStoredToken(token);
+      await fetchQueue(currentStatus, { fromLogin: true });
+      if (unlockBtn) {
+        unlockBtn.disabled = false;
+        unlockBtn.textContent = "UNLOCK CONSOLE ✦";
+      }
+    });
+  }
+
+  if (lockBtn) {
+    lockBtn.addEventListener("click", () => {
+      setStoredToken("");
+      editForm.hidden = true;
+      emptyMsg.hidden = false;
+      submissions = [];
+      showAuthGate();
     });
   }
 
@@ -175,13 +298,25 @@
     try {
       const res = await fetch("/api/admin/publish", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: buildAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(payload),
       });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        setStoredToken("");
+        showAuthGate("Session expired or invalid passphrase. Please unlock again.");
+        return;
+      }
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 
-      showStatus(`Published! Committed to GitHub and notified author. Live URL: ${data.storyUrl}`, "success");
+      const emailNote =
+        data.emailResult && data.emailResult.skipped
+          ? "Author email skipped (Resend not configured yet)."
+          : data.emailResult && data.emailResult.error
+          ? `Author email error: ${data.emailResult.error}.`
+          : "Author notified by email.";
+
+      showStatus(`Published! Committed to GitHub. ${emailNote} Live URL: ${data.storyUrl}`, "success");
       editForm.hidden = true;
       emptyMsg.hidden = false;
       fetchQueue(currentStatus);
@@ -200,10 +335,15 @@
     try {
       const res = await fetch("/api/admin/decline", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: buildAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ id: editId.value }),
       });
       const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        setStoredToken("");
+        showAuthGate("Session expired or invalid passphrase. Please unlock again.");
+        return;
+      }
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 
       showStatus("Submission moved to Declined.", "success");

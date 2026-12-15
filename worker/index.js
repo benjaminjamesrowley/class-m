@@ -29,6 +29,7 @@ async function handleHealth(env) {
     configured: {
       stripeCheckout: Boolean(env.STRIPE_SECRET_KEY),
       stripeWebhook: Boolean(env.STRIPE_WEBHOOK_SECRET),
+      adminPassphrase: Boolean(env.ADMIN_SECRET),
       githubPublish: Boolean(env.GITHUB_TOKEN && env.GITHUB_REPO),
       emailNotifications: Boolean(env.RESEND_API_KEY),
       promoCodes: Boolean(env.PROMO_CODES),

@@ -11,8 +11,11 @@ import {
 } from "../lib/utils.js";
 
 export async function handleAdminSubmissions(request, env) {
-  if (!isAdminAuthorized(request, env)) {
-    return jsonResponse({ error: "Unauthorized. Protect /admin with Cloudflare Access." }, 401);
+  if (!(await isAdminAuthorized(request, env))) {
+    return jsonResponse(
+      { error: "Unauthorized. Enter your admin passphrase or authenticate via Cloudflare Access." },
+      401
+    );
   }
 
   if (!env.DB) {
@@ -42,7 +45,7 @@ export async function handleAdminSubmissions(request, env) {
 }
 
 export async function handleAdminPublish(request, env) {
-  if (!isAdminAuthorized(request, env)) {
+  if (!(await isAdminAuthorized(request, env))) {
     return jsonResponse({ error: "Unauthorized." }, 401);
   }
 
@@ -208,7 +211,7 @@ export async function handleAdminPublish(request, env) {
 }
 
 export async function handleAdminDecline(request, env) {
-  if (!isAdminAuthorized(request, env)) {
+  if (!(await isAdminAuthorized(request, env))) {
     return jsonResponse({ error: "Unauthorized." }, 401);
   }
 

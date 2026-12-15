@@ -14,15 +14,34 @@ eleventyExcludeFromCollections: true
     </a>
     <nav class="hud-nav">
       <button type="button" class="hud-btn is-active" data-status-tab="paid">READY TO REVIEW</button>
+      <button type="button" class="hud-btn" data-status-tab="pending_payment">PENDING</button>
       <button type="button" class="hud-btn" data-status-tab="published">PUBLISHED</button>
       <button type="button" class="hud-btn" data-status-tab="declined">DECLINED</button>
+      <button type="button" id="admin-lock-btn" class="hud-btn" hidden>LOCK</button>
       <a href="/" class="hud-btn">STARFIELD</a>
     </nav>
   </header>
 
   <div id="admin-status" class="form-status" hidden></div>
 
-  <div style="display: grid; grid-template-columns: minmax(260px, 320px) 1fr; gap: 20px; align-items: start;">
+  <section class="subpage-card" id="admin-auth-gate" hidden style="max-width: 460px; margin: 28px auto;">
+    <p class="eyebrow">RESTRICTED CONSOLE // AUTHENTICATION</p>
+    <h1 style="font-size: 1.35rem; margin-bottom: 10px;">Unlock Editorial Queue</h1>
+    <p class="form-hint" style="margin-bottom: 18px;">
+      Enter your <code>ADMIN_SECRET</code> passphrase to review, edit, publish, or decline submissions. Stored in this tab only until you close or lock it.
+    </p>
+    <form id="admin-auth-form">
+      <div class="form-field">
+        <label for="admin-passphrase-input" class="form-label">Admin Passphrase</label>
+        <input id="admin-passphrase-input" type="password" class="retro-input" autocomplete="current-password" required placeholder="Enter passphrase...">
+      </div>
+      <div class="subpage-actions">
+        <button type="submit" id="admin-unlock-btn" class="hud-btn hud-btn--accent">UNLOCK CONSOLE ✦</button>
+      </div>
+    </form>
+  </section>
+
+  <div id="admin-workspace" style="display: grid; grid-template-columns: minmax(260px, 320px) 1fr; gap: 20px; align-items: start;">
     <section class="subpage-card" style="padding: 18px;">
       <p class="eyebrow">INCOMING TRANSMISSIONS</p>
       <div id="admin-queue-list" style="display: flex; flex-direction: column; gap: 10px;">
