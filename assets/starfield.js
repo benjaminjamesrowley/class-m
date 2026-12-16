@@ -1015,8 +1015,18 @@
         });
     }
 
+    const wasHidden = overlay.hidden;
+    if (wasHidden) {
+      overlayProgress.style.transition = "none";
+      overlayProgress.style.width = "0%";
+    }
+
     // Unhide BEFORE resetting scrollTop so layout exists and browser honors scrollTop = 0
     overlay.hidden = false;
+    if (wasHidden) {
+      void overlayProgress.offsetWidth;
+      overlayProgress.style.transition = "";
+    }
     resetOverlayScroll();
 
     if (pushHistory && window.location.pathname !== story.url) {
@@ -1032,9 +1042,9 @@
 
   function closeStoryOverlay({ pushHistory = true } = {}) {
     activeStorySlug = "";
+    overlay.hidden = true;
     overlayScroll.scrollTop = 0;
     overlayProgress.style.width = "0%";
-    overlay.hidden = true;
     if (pushHistory) {
       const returnUrl = buildFilterUrl();
       if (window.location.pathname + window.location.search !== returnUrl) {
@@ -1071,8 +1081,9 @@
   overlayCloseBtn.addEventListener("click", () => closeStoryOverlay());
 
   overlayScroll.addEventListener("scroll", () => {
+    if (overlay.hidden) return;
     const maxScroll = overlayScroll.scrollHeight - overlayScroll.clientHeight;
-    const pct = maxScroll > 0 ? Math.min(100, (overlayScroll.scrollTop / maxScroll) * 100) : 100;
+    const pct = maxScroll > 0 ? Math.min(100, (overlayScroll.scrollTop / maxScroll) * 100) : 0;
     overlayProgress.style.width = `${pct}%`;
   });
 
