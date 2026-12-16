@@ -2,49 +2,63 @@
 
 A retro 3D literary starfield for the red dwarfs — stories rejected everywhere else.
 
-Built with **Eleventy 3** + vanilla JS/CSS + **Cloudflare Workers & Static Assets**, **Cloudflare D1**, **Stripe Checkout**, **GitHub API**, and **Resend** (optional).
+Built with **Eleventy 3** (static UI shell) + vanilla JS/CSS + **Cloudflare Workers & Static Assets** + **Cloudflare D1** (stories, authors, publications, and submissions) + **Stripe Checkout**.
+
+## Architecture Overview
+
+- **Eleventy (`npm run build`)** builds only the lightweight static shell (`/`, `/about/`, `/submit/`, `/admin/`, CSS, and JS). It never needs to rebuild when stories are published, edited, delisted, or deleted.
+- **Cloudflare D1 (`DB`)** is the source of truth for submissions, published stories (with pre-rendered safe HTML), author profiles, and dynamically approved rejection venues.
+- **Cloudflare Worker (`worker/index.js`)** serves:
+  - `GET /api/stories` — lightweight metadata-only star catalog (edge-cached, purged on publish/delist/delete)
+  - `GET /api/stories/:slug` — full story HTML + author bio, lazy-loaded when a star is opened
+  - `GET /api/publications` and `GET /publications.json` — seed publications merged with D1-approved venues
+  - `GET /story/:slug/` and `GET /constellation/(genre|rejected-by|author)/:slug/` — server-rendered via `HTMLRewriter` for SEO, OpenGraph cards, and instant first paint (plus `410 Gone` neutral pages for delisted stories)
+  - `/api/create-checkout`, `/api/stripe-webhook`, and `/api/admin/*` — submission intake and editorial console
 
 ## Local Development
 
-```bash
-npm install
-npm run dev
-```
-
-Open `http://localhost:8080` to explore the 3D starfield, constellations, story overlays, `/about/`, `/submit/`, and `/admin/`.
-
-### Testing Submissions & `/admin/` Locally (Cloudflare Workers Dev)
-
-1. Copy `.dev.vars.example` to `.dev.vars` and fill in your Stripe test keys, GitHub token, and optional Resend API key.
-2. Initialize a local D1 database and start the Worker + Static Assets dev server:
+1. Install dependencies and copy `.dev.vars.example` to `.dev.vars`:
    ```bash
-   npx wrangler d1 execute class-m-submissions --local --file=./schema.sql
+   npm install
+   cp .dev.vars.example .dev.vars
+   ```
+2. Initialize the local D1 database and load the 6 starter stories:
+   ```bash
+   npm run db:init:local
+   npm run db:seed:local
+   ```
+3. Build the static shell and start the local Worker + Static Assets server:
+   ```bash
    npm run cf:dev
    ```
-3. Open `http://localhost:8787` (and check `http://localhost:8787/api/health`).
+4. Open `http://localhost:8787` (check `http://localhost:8787/api/health`, `/submit/`, and `/admin/`).
 
-## Deployment (Cloudflare Workers + Static Assets)
+## Deployment (Cloudflare Workers + D1)
 
-1. Create the D1 database and apply `schema.sql`:
+1. Apply the schema (fresh database) or migration (existing database) to remote D1:
    ```bash
-   npx wrangler d1 create class-m-submissions
-   # Paste the returned database_id into wrangler.jsonc
+   # Existing database upgrading to D1 publishing:
+   npx wrangler d1 execute class-m-submissions --remote --file=./migrations/0002_d1_publishing.sql
+
+   # Or fresh database:
    npx wrangler d1 execute class-m-submissions --remote --file=./schema.sql
+
+   # Optional: load the 6 starter stories into remote D1:
+   npx wrangler d1 execute class-m-submissions --remote --file=./seed.sql
    ```
-2. Build and deploy to your `*.workers.dev` dev domain (or connect GitHub via **Workers Builds** with build command `npm run build` and deploy command `npx wrangler deploy`):
+2. Build and deploy:
    ```bash
    npm run deploy
    ```
 3. Set secrets via `npx wrangler secret put <NAME>` (or in the Cloudflare Dashboard → Worker → **Settings → Variables and Secrets**):
    - `STRIPE_SECRET_KEY`
    - `STRIPE_WEBHOOK_SECRET` (point Stripe webhook to `https://<your-worker-url>/api/stripe-webhook` for `checkout.session.completed`)
-   - `GITHUB_TOKEN` (fine-grained PAT with **Contents: Read & Write** on `benjaminjamesrowley/class-m`)
+   - `ADMIN_SECRET` (passphrase for `/admin/`)
    - `PROMO_CODES` (optional comma-separated list of free submission / testing codes, e.g. `FOUNDING,TESTFREE`)
-   - `RESEND_API_KEY` & `EMAIL_FROM` (optional — add once you have a custom domain verified in Resend)
-4. Lock down `/admin` and `/api/admin/*` in **Cloudflare Zero Trust → Access → Applications** with your email address.
+4. Lock down `/admin` and `/api/admin/*` in **Cloudflare Zero Trust → Access → Applications** with your email address (optional complement to `ADMIN_SECRET`).
 
 ## Customization Notes
 
 - **CSS theme & colors**: Edit the CSS custom properties at the top of `src/css/styles.css`.
 - **Word cap / rules**: Adjust `src/_data/site.json` and `wrangler.jsonc` (`MAX_WORD_COUNT`, `MIN_REJECTIONS`).
-- **Publications directory**: Edit `src/_data/publications.json` directly, or approve custom submitter entries from `/admin/`.
+- **Publications directory**: Edit `src/_data/publications.json` for seed venues, or approve custom submitter entries directly in `/admin/` (saved immediately to D1).

@@ -4,10 +4,10 @@
 <div
   id="starfield-app"
   class="starfield-app"
-  data-initial-story="{{ initialStorySlug or '' }}"
-  data-initial-genre="{{ initialGenreSlug or '' }}"
-  data-initial-venue="{{ initialVenueSlug or '' }}"
-  data-initial-author="{{ initialAuthorId or '' }}"
+  data-initial-story=""
+  data-initial-genre=""
+  data-initial-venue=""
+  data-initial-author=""
 >
   <!-- 3D Infinite Vector Starfield Canvas -->
   <canvas id="starfield-canvas" class="starfield-canvas" aria-label="Interactive 3D starfield of rejected stories"></canvas>
@@ -100,7 +100,7 @@
     <div class="hud-telemetry" id="hud-telemetry">
       <span>SECTOR <strong id="coord-x">000</strong>:<strong id="coord-y">000</strong>:<strong id="coord-z">000</strong></span>
       <span class="hud-sep">|</span>
-      <span>STARS <strong id="star-count">{{ collections.stories.length }}</strong></span>
+      <span>STARS <strong id="star-count">—</strong></span>
     </div>
 
     <div class="hud-controls-hint">
@@ -125,7 +125,7 @@
     role="dialog"
     aria-modal="true"
     aria-labelledby="overlay-story-title"
-    {% if not initialStorySlug %}hidden{% endif %}
+    hidden
   >
     <div class="story-modal">
       <div class="story-progress-bar"><div class="story-progress-fill" id="story-progress-fill"></div></div>
@@ -133,7 +133,7 @@
       <div class="story-modal-header">
         <div class="story-modal-coords">
           <span class="red-dwarf-dot" aria-hidden="true"></span>
-          <span id="overlay-star-id">CLASS-M // {{ initialStorySlug | upper if initialStorySlug else 'SIGNAL' }}</span>
+          <span id="overlay-star-id">CLASS-M // SIGNAL</span>
         </div>
         <div class="story-modal-actions">
           <button type="button" class="hud-btn hud-btn--small" id="overlay-share-btn">COPY STORY LINK</button>
@@ -143,56 +143,16 @@
       </div>
 
       <article class="story-modal-body" id="story-modal-scroll">
-        {% if initialStory %}
-          <header class="story-header">
-            <h1 id="overlay-story-title" class="story-title">{{ initialStory.title }}</h1>
-            <div class="story-meta" id="overlay-story-meta">
-              <button type="button" class="meta-author-link" data-filter-author="{{ initialStory.authorId }}">{{ initialStory.authorName }}</button>
-              <span>·</span>
-              <time datetime="{{ initialStory.dateIso }}">{{ initialStory.dateFormatted }}</time>
-              <span>·</span>
-              <span>{{ initialStory.wordCount }} words ({{ initialStory.readMinutes }} min)</span>
-            </div>
-            <div class="story-tags" id="overlay-story-genres">
-              {% for genre in initialStory.genres %}
-                <button type="button" class="tag-chip tag-chip--genre" data-filter-genre="{{ genre | slugifyValue }}">{{ genre }}</button>
-              {% endfor %}
-            </div>
-            <div class="story-rejections" id="overlay-story-rejections">
-              <span class="rejections-label">REJECTED BY:</span>
-              {% for venue in initialStory.rejectedBy %}
-                <button type="button" class="tag-chip tag-chip--venue" data-filter-venue="{{ venue | slugifyValue }}">{{ venue }}</button>
-              {% endfor %}
-            </div>
-          </header>
+        <header class="story-header">
+          <h1 id="overlay-story-title" class="story-title"></h1>
+          <div class="story-meta" id="overlay-story-meta"></div>
+          <div class="story-tags" id="overlay-story-genres"></div>
+          <div class="story-rejections" id="overlay-story-rejections"></div>
+        </header>
 
-          <div class="story-prose" id="overlay-story-content">
-            {{ initialStory.html | safe }}
-          </div>
+        <div class="story-prose" id="overlay-story-content"></div>
 
-          <footer class="story-footer" id="overlay-story-footer">
-            {% if initialStory.authorBioHtml %}
-              <div class="story-author-bio">
-                <div class="author-bio-label">ABOUT THE AUTHOR</div>
-                <div>{{ initialStory.authorBioHtml | safe }}</div>
-                <button type="button" class="hud-btn hud-btn--small" data-filter-author="{{ initialStory.authorId }}">
-                  VIEW AUTHOR CONSTELLATION ✦
-                </button>
-              </div>
-            {% endif %}
-          </footer>
-        {% else %}
-          <header class="story-header">
-            <h1 id="overlay-story-title" class="story-title"></h1>
-            <div class="story-meta" id="overlay-story-meta"></div>
-            <div class="story-tags" id="overlay-story-genres"></div>
-            <div class="story-rejections" id="overlay-story-rejections"></div>
-          </header>
-
-          <div class="story-prose" id="overlay-story-content"></div>
-
-          <footer class="story-footer" id="overlay-story-footer"></footer>
-        {% endif %}
+        <footer class="story-footer" id="overlay-story-footer"></footer>
 
         <div class="story-substack-cta">
           <span>Enjoyed this red dwarf?</span>

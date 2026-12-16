@@ -2,7 +2,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "class-m",
   "main": "worker/index.js",
-  "compatibility_date": "2026-12-15",
+  "compatibility_date": "2026-12-16",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "assets": {
@@ -10,7 +10,7 @@
     "binding": "ASSETS",
     "html_handling": "auto-trailing-slash",
     "not_found_handling": "none",
-    "run_worker_first": ["/api/*"]
+    "run_worker_first": ["/api/*", "/story/*", "/constellation/*", "/publications.json"]
   },
   "observability": {
     "enabled": true,
@@ -31,8 +31,6 @@
     }
   ],
   "vars": {
-    "GITHUB_REPO": "benjaminjamesrowley/class-m",
-    "GITHUB_BRANCH": "main",
     "MAX_WORD_COUNT": "1000",
     "MIN_REJECTIONS": "3",
     "SUBMISSION_FEE_CENTS": "300"

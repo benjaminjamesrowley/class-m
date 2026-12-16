@@ -1,4 +1,0 @@
-{
-  "layout": "story.njk",
-  "permalink": "/story/{{ page.fileSlug }}/index.html"
-}

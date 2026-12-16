@@ -2,6 +2,13 @@ import { jsonResponse } from "./lib/utils.js";
 import { handleCreateCheckout } from "./routes/create-checkout.js";
 import { handleStripeWebhook } from "./routes/stripe-webhook.js";
 import {
+  handleConstellationPage,
+  handleGetPublications,
+  handleGetStories,
+  handleGetStoryBySlug,
+  handleStoryPage,
+} from "./routes/public.js";
+import {
   handleAdminDecline,
   handleAdminDelete,
   handleAdminDelist,
@@ -12,10 +19,15 @@ import {
 
 async function handleHealth(env) {
   let dbOk = false;
+  let publishedStories = 0;
+
   if (env.DB) {
     try {
-      await env.DB.prepare("SELECT 1").first();
+      const row = await env.DB.prepare(
+        "SELECT COUNT(*) AS cnt FROM submissions WHERE status = 'published'"
+      ).first();
       dbOk = true;
+      publishedStories = Number(row && row.cnt) || 0;
     } catch (err) {
       console.error(
         JSON.stringify({
@@ -29,28 +41,44 @@ async function handleHealth(env) {
   return jsonResponse({
     ok: dbOk,
     db: dbOk ? "connected" : "unavailable",
+    publishedStories,
     configured: {
+      d1Publishing: Boolean(env.DB),
       stripeCheckout: Boolean(env.STRIPE_SECRET_KEY),
       stripeWebhook: Boolean(env.STRIPE_WEBHOOK_SECRET),
       adminPassphrase: Boolean(env.ADMIN_SECRET),
-      githubPublish: Boolean(env.GITHUB_TOKEN && env.GITHUB_REPO),
-      emailNotifications: Boolean(env.RESEND_API_KEY),
+      emailNotifications: Boolean(env.EMAIL),
       promoCodes: Boolean(env.PROMO_CODES),
     },
   });
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const { pathname } = url;
     const method = request.method.toUpperCase();
 
     try {
+      // Public APIs
       if (pathname === "/api/health" && method === "GET") {
         return await handleHealth(env);
       }
 
+      if (pathname === "/api/stories" && method === "GET") {
+        return await handleGetStories(request, env, ctx);
+      }
+
+      const storyApiMatch = pathname.match(/^\/api\/stories\/([^/]+)\/?$/);
+      if (storyApiMatch && method === "GET") {
+        return await handleGetStoryBySlug(request, env, ctx, storyApiMatch[1]);
+      }
+
+      if ((pathname === "/api/publications" || pathname === "/publications.json") && method === "GET") {
+        return await handleGetPublications(request, env, ctx);
+      }
+
+      // Submissions & Stripe
       if (pathname === "/api/create-checkout") {
         if (method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
         return await handleCreateCheckout(request, env);
@@ -61,6 +89,7 @@ export default {
         return await handleStripeWebhook(request, env);
       }
 
+      // Admin APIs
       if (pathname === "/api/admin/submissions") {
         if (method !== "GET") return jsonResponse({ error: "Method not allowed." }, 405);
         return await handleAdminSubmissions(request, env);
@@ -73,7 +102,7 @@ export default {
 
       if (pathname === "/api/admin/publish") {
         if (method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
-        return await handleAdminPublish(request, env);
+        return await handleAdminPublish(request, env, ctx);
       }
 
       if (pathname === "/api/admin/decline") {
@@ -83,19 +112,42 @@ export default {
 
       if (pathname === "/api/admin/delist") {
         if (method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
-        return await handleAdminDelist(request, env);
+        return await handleAdminDelist(request, env, ctx);
       }
 
       if (pathname === "/api/admin/delete") {
         if (method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
-        return await handleAdminDelete(request, env);
+        return await handleAdminDelete(request, env, ctx);
       }
 
       if (pathname.startsWith("/api/")) {
         return jsonResponse({ error: "Not found." }, 404);
       }
 
-      // Fall back to Workers Static Assets if invoked directly
+      // Dynamic Story & Constellation HTML pages (SEO + OpenGraph + instant SSR)
+      if (method === "GET" || method === "HEAD") {
+        const storyPageMatch = pathname.match(/^\/story\/([^/]+)\/?$/);
+        if (storyPageMatch) {
+          return await handleStoryPage(request, env, ctx, storyPageMatch[1]);
+        }
+
+        const genreMatch = pathname.match(/^\/constellation\/genre\/([^/]+)\/?$/);
+        if (genreMatch) {
+          return await handleConstellationPage(request, env, ctx, "genre", genreMatch[1]);
+        }
+
+        const venueMatch = pathname.match(/^\/constellation\/rejected-by\/([^/]+)\/?$/);
+        if (venueMatch) {
+          return await handleConstellationPage(request, env, ctx, "rejected-by", venueMatch[1]);
+        }
+
+        const authorMatch = pathname.match(/^\/constellation\/author\/([^/]+)\/?$/);
+        if (authorMatch) {
+          return await handleConstellationPage(request, env, ctx, "author", authorMatch[1]);
+        }
+      }
+
+      // Fall back to Workers Static Assets for shell pages & static assets
       if (env.ASSETS) {
         return await env.ASSETS.fetch(request);
       }

@@ -182,18 +182,9 @@
 
   function formatEmailNote(emailResult) {
     if (!emailResult) return "";
-    if (emailResult.skipped) return "Author email skipped (Resend not configured yet).";
+    if (emailResult.skipped) return "Author email skipped (not enabled yet).";
     if (emailResult.error) return `Author email failed: ${emailResult.error}.`;
     return "Author notified by email.";
-  }
-
-  function formatGithubNote(githubResult, actionVerb) {
-    if (!githubResult) return "";
-    if (githubResult.skipped) return `GitHub ${actionVerb} skipped (GITHUB_TOKEN not configured yet).`;
-    if (githubResult.updated) return `Updated ${githubResult.path} on GitHub.`;
-    if (githubResult.deleted) return `Deleted ${githubResult.path} from GitHub.`;
-    if (githubResult.reason) return `${githubResult.reason}.`;
-    return "";
   }
 
   function showAuthGate(errorMessage = "") {
@@ -377,7 +368,7 @@
 
     // Context-aware action buttons
     if (item.status === "published") {
-      publishBtn.textContent = "UPDATE & RE-PUBLISH ✦";
+      publishBtn.textContent = "UPDATE LIVE STORY ✦";
       declineBtn.hidden = true;
       delistBtn.hidden = false;
       deleteBtn.textContent = "DELETE FROM SITE & DB...";
@@ -387,12 +378,12 @@
       delistBtn.hidden = true;
       deleteBtn.textContent = "DELETE FROM SITE & DB...";
     } else if (item.status === "declined") {
-      publishBtn.textContent = "PUBLISH TO SITE & EMAIL AUTHOR ✦";
+      publishBtn.textContent = "PUBLISH TO SITE ✦";
       declineBtn.hidden = true;
       delistBtn.hidden = true;
       deleteBtn.textContent = "DELETE...";
     } else {
-      publishBtn.textContent = "PUBLISH TO SITE & EMAIL AUTHOR ✦";
+      publishBtn.textContent = "PUBLISH TO SITE ✦";
       declineBtn.hidden = false;
       delistBtn.hidden = true;
       deleteBtn.textContent = "DELETE...";
@@ -644,8 +635,15 @@
       }
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 
+      const pubNote =
+        data.approvedPublicationsCount > 0
+          ? `Added ${data.approvedPublicationsCount} publication${data.approvedPublicationsCount === 1 ? "" : "s"} to directory.`
+          : "";
       const emailNote = formatEmailNote(data.emailResult);
-      showStatus(`Published! Committed to GitHub. ${emailNote} Live URL: ${data.storyUrl}`, "success");
+      const summary = ["Published live!", pubNote, emailNote, `Live URL: ${data.storyUrl}`]
+        .filter(Boolean)
+        .join(" ");
+      showStatus(summary, "success");
       resetEditor();
       fetchQueue(currentStatus);
     } catch (err) {
@@ -742,13 +740,8 @@
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 
         closeModal(delistModal);
-        const notes = [
-          formatGithubNote(data.githubResult, "delist"),
-          formatEmailNote(data.emailResult),
-        ]
-          .filter(Boolean)
-          .join(" ");
-        showStatus(`Story delisted. ${notes}`, "success");
+        const emailNote = formatEmailNote(data.emailResult);
+        showStatus(`Story delisted immediately from the starfield. ${emailNote}`.trim(), "success");
         resetEditor();
         fetchQueue(currentStatus);
       } catch (err) {
@@ -796,8 +789,12 @@
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 
         closeModal(deleteModal);
-        const ghNote = formatGithubNote(data.githubResult, "delete");
-        showStatus(`Entry permanently deleted. ${ghNote}`.trim(), "success");
+        showStatus(
+          data.wasOnSite
+            ? "Entry permanently deleted from the live site and D1."
+            : "Entry permanently deleted from D1.",
+          "success"
+        );
         resetEditor();
         fetchQueue(currentStatus);
       } catch (err) {

@@ -96,10 +96,13 @@
   const pressedKeys = new Set();
 
   // Catalog & filter state
+  const MAX_SLOTS_PER_SECTOR = 64; // Keeps 3D rendering at 60 FPS even with 10,000+ stories
   let stories = [];
+  let starPropsBySlug = new Map(); // Deterministic visual star properties per story
   let sectorSlots = []; // Repeating sector star slots inside [0, SECTOR_SIZE)^3
   let primarySlotBySlug = new Map(); // Single canonical 3D star per unique story (used for finite constellations)
   let dustParticles = []; // Faint non-interactive deep-space dust
+  const storyDetailCache = new Map(); // slug -> full story object with html + authorBioHtml
   let activeStorySlug = app.dataset.initialStory || "";
 
   const filter = {
@@ -177,17 +180,31 @@
     };
   }
 
+  function hashSectorSlot(sx, sy, sz, slotIdx) {
+    let h = 2166136261 >>> 0;
+    h = Math.imul(h ^ (sx | 0), 16777619);
+    h = Math.imul(h ^ (sy | 0), 16777619);
+    h = Math.imul(h ^ (sz | 0), 16777619);
+    h = Math.imul(h ^ (slotIdx | 0), 16777619);
+    return h >>> 0;
+  }
+
   function buildSectorSlots() {
     sectorSlots = [];
+    starPropsBySlug = new Map();
     primarySlotBySlug = new Map();
     if (!stories.length) return;
 
+    for (const story of stories) {
+      starPropsBySlug.set(story.slug, createStarProps(story, story.slug));
+    }
+
     const rand = mulberry32(hashString("class-m-sector-v2"));
 
-    // Always fill a COMPLETE gridSide^3 cube (e.g. 3x3x3 = 27, 4x4x4 = 64)
-    // so there are zero empty vertical/horizontal bands when sectors repeat.
-    const minSlots = Math.max(stories.length, SLOTS_PER_SECTOR);
-    const gridSide = Math.max(3, Math.ceil(Math.cbrt(minSlots)));
+    // Fill a complete gridSide^3 cube capped at MAX_SLOTS_PER_SECTOR (4x4x4 = 64)
+    // so frame time stays flat whether the archive has 6 stories or 50,000.
+    const desiredSlots = Math.min(MAX_SLOTS_PER_SECTOR, Math.max(stories.length, SLOTS_PER_SECTOR));
+    const gridSide = Math.max(3, Math.ceil(Math.cbrt(desiredSlots)));
     const cellSize = SECTOR_SIZE / gridSide;
 
     const cells = [];
@@ -210,7 +227,7 @@
 
     cells.forEach((cell, slotIdx) => {
       const story = stories[slotIdx % stories.length];
-      const props = createStarProps(story, `${story.slug}:${slotIdx}`);
+      const props = starPropsBySlug.get(story.slug) || createStarProps(story, `${story.slug}:${slotIdx}`);
 
       const x = (cell.gx + 0.14 + rand() * 0.72) * cellSize;
       const y = (cell.gy + 0.14 + rand() * 0.72) * cellSize;
@@ -231,6 +248,22 @@
         primarySlotBySlug.set(story.slug, slot);
       }
     });
+
+    // When catalog exceeds per-sector slot cap, give remaining stories deterministic
+    // canonical coordinates inside [0, SECTOR_SIZE)^3 so every story appears in constellations.
+    for (const story of stories) {
+      if (primarySlotBySlug.has(story.slug)) continue;
+      const sRand = mulberry32(hashString(`primary:${story.slug}`));
+      const props = starPropsBySlug.get(story.slug) || createStarProps(story, story.slug);
+      primarySlotBySlug.set(story.slug, {
+        slotId: -1,
+        story,
+        x: (0.06 + sRand() * 0.88) * SECTOR_SIZE,
+        y: (0.06 + sRand() * 0.88) * SECTOR_SIZE,
+        z: (0.06 + sRand() * 0.88) * SECTOR_SIZE,
+        ...props,
+      });
+    }
 
     // Deep-space ambient vector dust
     dustParticles = [];
@@ -692,6 +725,73 @@
     });
   }
 
+  function renderAuthorBioFooter(story) {
+    overlayFooter.replaceChildren();
+    const safeWebsite =
+      story.authorWebsite && /^https?:\/\//i.test(story.authorWebsite) ? story.authorWebsite : "";
+
+    if (!story.authorBioHtml && !safeWebsite) return;
+
+    const bioWrap = document.createElement("div");
+    bioWrap.className = "story-author-bio";
+
+    const bioLabel = document.createElement("div");
+    bioLabel.className = "author-bio-label";
+    bioLabel.textContent = "ABOUT THE AUTHOR";
+    bioWrap.appendChild(bioLabel);
+
+    if (story.authorBioHtml) {
+      const bioContent = document.createElement("div");
+      bioContent.innerHTML = story.authorBioHtml;
+      bioWrap.appendChild(bioContent);
+    }
+
+    const actionRow = document.createElement("div");
+    actionRow.style.display = "flex";
+    actionRow.style.flexWrap = "wrap";
+    actionRow.style.gap = "8px";
+    actionRow.style.alignItems = "center";
+
+    const bioBtn = document.createElement("button");
+    bioBtn.type = "button";
+    bioBtn.className = "hud-btn hud-btn--small";
+    bioBtn.textContent = "VIEW AUTHOR CONSTELLATION ✦";
+    bioBtn.addEventListener("click", () => {
+      closeStoryOverlay({ pushHistory: false });
+      applyFilter({ genre: "", venues: [], author: story.authorId });
+    });
+    actionRow.appendChild(bioBtn);
+
+    if (safeWebsite) {
+      const siteLink = document.createElement("a");
+      siteLink.href = safeWebsite;
+      siteLink.className = "hud-btn hud-btn--small";
+      siteLink.target = "_blank";
+      siteLink.rel = "noopener noreferrer";
+      siteLink.textContent = "AUTHOR SITE ↗";
+      actionRow.appendChild(siteLink);
+    }
+
+    bioWrap.appendChild(actionRow);
+    overlayFooter.appendChild(bioWrap);
+  }
+
+  async function loadStoryDetail(slug) {
+    if (storyDetailCache.has(slug)) {
+      return storyDetailCache.get(slug);
+    }
+    const res = await fetch(`/api/stories/${encodeURIComponent(slug)}`);
+    if (res.status === 410) {
+      throw new Error("This story has been delisted from the Class-M archive.");
+    }
+    if (!res.ok) {
+      throw new Error(`Could not load story (HTTP ${res.status}).`);
+    }
+    const detail = await res.json();
+    storyDetailCache.set(slug, detail);
+    return detail;
+  }
+
   function openStoryOverlay(story, { pushHistory = true } = {}) {
     if (!story) return;
     activeStorySlug = story.slug;
@@ -757,36 +857,36 @@
       overlayRejections.appendChild(btn);
     });
 
-    // Rendered story HTML
-    overlayContent.innerHTML = story.html || "";
+    // Render cached or SSR story body immediately; otherwise lazy-load from /api/stories/:slug
+    const cached = storyDetailCache.get(story.slug);
+    const alreadyServerRendered =
+      overlayContent.dataset.renderedSlug === story.slug && overlayContent.innerHTML.trim().length > 0;
 
-    // Author bio footer
-    overlayFooter.replaceChildren();
-    if (story.authorBioHtml) {
-      const bioWrap = document.createElement("div");
-      bioWrap.className = "story-author-bio";
+    if (cached) {
+      overlayContent.dataset.renderedSlug = story.slug;
+      overlayContent.innerHTML = cached.html || "";
+      renderAuthorBioFooter(cached);
+    } else if (alreadyServerRendered) {
+      // Preserve server-rendered HTML on direct /story/<slug>/ load without flicker,
+      // and warm the cache in the background for later navigation.
+      loadStoryDetail(story.slug).catch(() => {});
+    } else {
+      overlayContent.dataset.renderedSlug = "";
+      overlayContent.innerHTML = `<p class="form-hint" style="padding: 16px 0;">Receiving transmission…</p>`;
+      overlayFooter.replaceChildren();
 
-      const bioLabel = document.createElement("div");
-      bioLabel.className = "author-bio-label";
-      bioLabel.textContent = "ABOUT THE AUTHOR";
-      bioWrap.appendChild(bioLabel);
-
-      const bioContent = document.createElement("div");
-      bioContent.innerHTML = story.authorBioHtml;
-      bioWrap.appendChild(bioContent);
-
-      const bioBtn = document.createElement("button");
-      bioBtn.type = "button";
-      bioBtn.className = "hud-btn hud-btn--small";
-      bioBtn.style.alignSelf = "flex-start";
-      bioBtn.textContent = "VIEW AUTHOR CONSTELLATION ✦";
-      bioBtn.addEventListener("click", () => {
-        closeStoryOverlay({ pushHistory: false });
-        applyFilter({ genre: "", venues: [], author: story.authorId });
-      });
-      bioWrap.appendChild(bioBtn);
-
-      overlayFooter.appendChild(bioWrap);
+      const targetSlug = story.slug;
+      loadStoryDetail(targetSlug)
+        .then((detail) => {
+          if (activeStorySlug !== targetSlug || overlay.hidden) return;
+          overlayContent.dataset.renderedSlug = targetSlug;
+          overlayContent.innerHTML = detail.html || "";
+          renderAuthorBioFooter(detail);
+        })
+        .catch((err) => {
+          if (activeStorySlug !== targetSlug || overlay.hidden) return;
+          overlayContent.innerHTML = `<p class="form-hint">${escapeHtml(err.message || "Could not load story.")}</p>`;
+        });
     }
 
     // Unhide BEFORE resetting scrollTop so layout exists and browser honors scrollTop = 0
@@ -889,7 +989,8 @@
   function drawConstellationLines(matchingProjected) {
     if (matchingProjected.length < 2) return;
 
-    const nodes = matchingProjected.slice().sort((a, b) => a.dz - b.dz);
+    // Cap MST lines to the 80 nearest visible stars so huge constellations stay at 60 FPS
+    const nodes = matchingProjected.slice().sort((a, b) => a.dz - b.dz).slice(0, 80);
 
     // Prim's Minimum Spanning Tree in 3D space -> clean finite constellation skeleton
     const visited = new Set([0]);
@@ -1176,6 +1277,8 @@
     const matchingProjected = [];
     const filterActive = hasActiveFilter();
 
+    const useHashedCatalog = stories.length > sectorSlots.length;
+
     if (!filterActive) {
       // Unfiltered mode: infinite repeating 3D starfield
       for (let ox = -1; ox <= 1; ox++) {
@@ -1186,10 +1289,16 @@
             const szIdx = baseSZ + oz;
 
             for (const slot of sectorSlots) {
+              let effectiveSlot = slot;
+              if (useHashedCatalog) {
+                const story = stories[hashSectorSlot(sxIdx, syIdx, szIdx, slot.slotId) % stories.length];
+                const props = starPropsBySlug.get(story.slug) || slot;
+                effectiveSlot = { ...slot, ...props, story };
+              }
               const wx = sxIdx * SECTOR_SIZE + slot.x;
               const wy = syIdx * SECTOR_SIZE + slot.y;
               const wz = szIdx * SECTOR_SIZE + slot.z;
-              const item = projectStarInstance(slot, wx, wy, wz, true, cx, cy, MAX_Z);
+              const item = projectStarInstance(effectiveSlot, wx, wy, wz, true, cx, cy, MAX_Z);
               if (item) projected.push(item);
             }
           }
@@ -1206,11 +1315,17 @@
             const szIdx = baseSZ + oz;
 
             for (const slot of sectorSlots) {
-              if (storyMatchesFilter(slot.story)) continue; // Never duplicate matching stars!
+              let effectiveSlot = slot;
+              if (useHashedCatalog) {
+                const story = stories[hashSectorSlot(sxIdx, syIdx, szIdx, slot.slotId) % stories.length];
+                const props = starPropsBySlug.get(story.slug) || slot;
+                effectiveSlot = { ...slot, ...props, story };
+              }
+              if (storyMatchesFilter(effectiveSlot.story)) continue; // Never duplicate matching stars!
               const wx = sxIdx * SECTOR_SIZE + slot.x;
               const wy = syIdx * SECTOR_SIZE + slot.y;
               const wz = szIdx * SECTOR_SIZE + slot.z;
-              const item = projectStarInstance(slot, wx, wy, wz, false, cx, cy, MAX_Z);
+              const item = projectStarInstance(effectiveSlot, wx, wy, wz, false, cx, cy, MAX_Z);
               if (item) projected.push(item);
             }
           }
@@ -1623,11 +1738,12 @@
     parseQueryParamsIntoFilter();
 
     try {
-      const res = await fetch("/stories.json");
+      const res = await fetch("/api/stories");
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      stories = await res.json();
+      const payload = await res.json();
+      stories = Array.isArray(payload) ? payload : payload.stories || [];
     } catch (err) {
-      console.error("Failed to load /stories.json:", err);
+      console.error("Failed to load /api/stories:", err);
       stories = [];
     }
 

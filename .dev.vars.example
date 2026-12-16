@@ -4,13 +4,6 @@
 STRIPE_SECRET_KEY=sk_test_...
 STRIPE_WEBHOOK_SECRET=whsec_...
 
-# GitHub Personal Access Token (fine-grained: Contents Read/Write on your class-m repo)
-GITHUB_TOKEN=github_pat_...
-
-# Resend API key for author "Your star is live!" notifications (optional until custom domain is ready)
-RESEND_API_KEY=re_...
-EMAIL_FROM=Class-M <hello@yourdomain.com>
-
 # Optional override; omit to auto-detect from the incoming request origin (localhost, *.workers.dev, or custom domain)
 # SITE_URL=http://localhost:8787
 

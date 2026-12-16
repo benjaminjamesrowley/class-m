@@ -1,18 +1,11 @@
+import { purgePublicCaches } from "../lib/cache.js";
 import {
-  buildAuthorBioMarkdown,
-  buildDelistedStoryMarkdown,
-  buildStoryMarkdown,
-  countWords,
-  githubDeleteFile,
-  githubGetFile,
-  githubPutFile,
-  isAdminAuthorized,
-  jsonResponse,
   sendAuthorDeclinedEmail,
   sendAuthorDelistedEmail,
   sendAuthorLiveEmail,
-  slugify,
-} from "../lib/utils.js";
+} from "../lib/email.js";
+import { renderMarkdown } from "../lib/markdown.js";
+import { countWords, isAdminAuthorized, jsonResponse, slugify } from "../lib/utils.js";
 
 function parseIsoDateOnly(value) {
   if (!value) return null;
@@ -34,7 +27,6 @@ function formatUtcDate(date) {
 function buildTimeSeries(rows, fromDateStr, toDateStr) {
   const completedRows = rows.filter((r) => r.status !== "pending_payment");
 
-  // Determine range bounds
   const todayStr = formatUtcDate(new Date());
   let startStr = fromDateStr;
   let endStr = toDateStr || todayStr;
@@ -57,7 +49,6 @@ function buildTimeSeries(rows, fromDateStr, toDateStr) {
   const endMs = Date.parse(`${endStr}T00:00:00Z`);
   const spanDays = Math.max(1, Math.round((endMs - startMs) / 86400000) + 1);
 
-  // Choose bucket granularity so chart stays clean across any range
   let granularity = "day";
   if (spanDays > 365) {
     granularity = "month";
@@ -69,7 +60,7 @@ function buildTimeSeries(rows, fromDateStr, toDateStr) {
     if (granularity === "month") return dateStr.slice(0, 7);
     if (granularity === "week") {
       const d = new Date(`${dateStr}T00:00:00Z`);
-      const day = d.getUTCDay(); // 0=Sun..6=Sat
+      const day = d.getUTCDay();
       const diffToMon = (day + 6) % 7;
       d.setUTCDate(d.getUTCDate() - diffToMon);
       return formatUtcDate(d);
@@ -313,13 +304,13 @@ export async function handleAdminInsights(request, env) {
   });
 }
 
-export async function handleAdminPublish(request, env) {
+export async function handleAdminPublish(request, env, ctx) {
   if (!(await isAdminAuthorized(request, env))) {
     return jsonResponse({ error: "Unauthorized." }, 401);
   }
 
-  if (!env.DB || !env.GITHUB_TOKEN || !env.GITHUB_REPO) {
-    return jsonResponse({ error: "Missing DB, GITHUB_TOKEN, or GITHUB_REPO configuration." }, 503);
+  if (!env.DB) {
+    return jsonResponse({ error: "D1 database binding (DB) is not configured." }, 503);
   }
 
   let body;
@@ -346,88 +337,95 @@ export async function handleAdminPublish(request, env) {
     ? body.rejectedBy
     : JSON.parse(existing.rejected_by_json || "[]");
   const approveSuggested = Array.isArray(body.approveSuggestedPublications)
-    ? body.approveSuggestedPublications.map((s) => String(s).trim()).filter(Boolean)
+    ? Array.from(new Set(body.approveSuggestedPublications.map((s) => String(s).trim()).filter(Boolean)))
     : [];
   const markdown = String(body.markdown ?? existing.markdown).trim();
   const wordCount = countWords(markdown);
 
-  // 1. Commit src/stories/<slug>.md to GitHub
-  const storyPath = `src/stories/${slug}.md`;
-  const existingStoryFile = await githubGetFile(env, storyPath);
-  const storyContent = buildStoryMarkdown({
-    title,
-    authorId,
-    authorName,
-    wordCount,
-    genres,
-    rejectedBy,
-    markdown,
-  });
+  if (!title) return jsonResponse({ error: "Title is required." }, 400);
+  if (!slug) return jsonResponse({ error: "A valid URL slug is required." }, 400);
+  if (!authorName || !authorId) return jsonResponse({ error: "Author name and ID are required." }, 400);
+  if (!markdown) return jsonResponse({ error: "Story text is required." }, 400);
 
-  await githubPutFile(
-    env,
-    storyPath,
-    storyContent,
-    `Publish story: ${title} (${authorName})`,
-    existingStoryFile ? existingStoryFile.sha : null
-  );
+  // Prevent accidentally colliding with another live or delisted story's URL
+  const slugConflict = await env.DB.prepare(
+    `SELECT id, title FROM submissions
+     WHERE slug = ? AND id != ? AND status IN ('published', 'delisted')
+     LIMIT 1`
+  )
+    .bind(slug, id)
+    .first();
 
-  // 2. Create or update src/AuthorBios/<authorId>.md
-  const bioPath = `src/AuthorBios/${authorId}.md`;
-  const existingBioFile = await githubGetFile(env, bioPath);
-  if (authorBio || authorWebsite || !existingBioFile) {
-    const bioContent = buildAuthorBioMarkdown({
-      authorId,
-      authorName,
-      authorWebsite,
-      authorBio,
-    });
-    await githubPutFile(
-      env,
-      bioPath,
-      bioContent,
-      `Update author bio: ${authorName} (${authorId})`,
-      existingBioFile ? existingBioFile.sha : null
+  if (slugConflict) {
+    return jsonResponse(
+      {
+        error: `Slug "${slug}" is already used by "${slugConflict.title}". Please adjust the slug before publishing.`,
+      },
+      409
     );
   }
 
-  // 3. Optionally merge newly approved rejection venues into src/_data/publications.json
-  if (approveSuggested.length > 0) {
-    const pubPath = "src/_data/publications.json";
-    const pubFile = await githubGetFile(env, pubPath);
-    if (pubFile) {
-      const currentList = JSON.parse(pubFile.content || "[]");
-      const existingLower = new Set(currentList.map((p) => p.toLowerCase()));
-      const additions = approveSuggested.filter((name) => !existingLower.has(name.toLowerCase()));
-      if (additions.length > 0) {
-        const merged = [...currentList, ...additions].sort((a, b) => a.localeCompare(b));
-        await githubPutFile(
-          env,
-          pubPath,
-          JSON.stringify(merged, null, 2) + "\n",
-          `Add approved publications: ${additions.join(", ")}`,
-          pubFile.sha
-        );
-      }
-    }
-  }
+  // Pre-render safe HTML once on publish so story reads require zero Markdown parsing
+  const renderedHtml = renderMarkdown(markdown);
+  const bioHtml = renderMarkdown(authorBio);
 
-  const siteUrl = (env.SITE_URL || new URL(request.url).origin).replace(/\/+$/, "");
+  const url = new URL(request.url);
+  const siteUrl = (env.SITE_URL || url.origin).replace(/\/+$/, "");
   const liveStoryUrl = `${siteUrl}/story/${slug}/`;
 
-  // 4. Mark published in D1 (clearing any prior decline/delist reason)
-  await env.DB.prepare(
-    `UPDATE submissions
-     SET status = 'published',
-         status_reason = '',
-         title = ?, slug = ?, author_id = ?, author_name = ?,
-         author_bio = ?, author_website = ?,
-         genres_json = ?, rejected_by_json = ?,
-         word_count = ?, markdown = ?,
-         published_url = ?, published_at = COALESCE(published_at, datetime('now')), updated_at = datetime('now')
-     WHERE id = ?`
-  )
-    .bind(
+  // Execute author upsert, optional publication approvals, and story publish atomically in D1
+  const statements = [];
+
+  if (existing.status === "published") {
+    // Re-publishing an existing live story: allow intentional clearing of bio/website
+    statements.push(
+      env.DB.prepare(
+        `INSERT INTO authors (id, name, bio_markdown, bio_html, website, updated_at)
+         VALUES (?, ?, ?, ?, ?, datetime('now'))
+         ON CONFLICT(id) DO UPDATE SET
+           name = excluded.name,
+           bio_markdown = excluded.bio_markdown,
+           bio_html = excluded.bio_html,
+           website = excluded.website,
+           updated_at = datetime('now')`
+      ).bind(authorId, authorName, authorBio, bioHtml, authorWebsite)
+    );
+  } else {
+    // First publish of a submission: preserve existing author bio/website if left blank here
+    statements.push(
+      env.DB.prepare(
+        `INSERT INTO authors (id, name, bio_markdown, bio_html, website, updated_at)
+         VALUES (?, ?, ?, ?, ?, datetime('now'))
+         ON CONFLICT(id) DO UPDATE SET
+           name = excluded.name,
+           bio_markdown = CASE WHEN excluded.bio_markdown != '' THEN excluded.bio_markdown ELSE authors.bio_markdown END,
+           bio_html = CASE WHEN excluded.bio_html != '' THEN excluded.bio_html ELSE authors.bio_html END,
+           website = CASE WHEN excluded.website != '' THEN excluded.website ELSE authors.website END,
+           updated_at = datetime('now')`
+      ).bind(authorId, authorName, authorBio, bioHtml, authorWebsite)
+    );
+  }
+
+  for (const pubName of approveSuggested) {
+    statements.push(
+      env.DB.prepare("INSERT OR IGNORE INTO publications (name) VALUES (?)").bind(pubName)
+    );
+  }
+
+  statements.push(
+    env.DB.prepare(
+      `UPDATE submissions
+       SET status = 'published',
+           status_reason = '',
+           title = ?, slug = ?, author_id = ?, author_name = ?,
+           author_bio = ?, author_website = ?,
+           genres_json = ?, rejected_by_json = ?,
+           word_count = ?, markdown = ?, rendered_html = ?,
+           published_url = ?,
+           published_at = COALESCE(published_at, datetime('now')),
+           updated_at = datetime('now')
+       WHERE id = ?`
+    ).bind(
       title,
       slug,
       authorId,
@@ -438,12 +436,26 @@ export async function handleAdminPublish(request, env) {
       JSON.stringify(rejectedBy),
       wordCount,
       markdown,
+      renderedHtml,
       liveStoryUrl,
       id
     )
-    .run();
+  );
 
-  // 5. Notify author via Resend (gracefully skipped if RESEND_API_KEY is not set)
+  await env.DB.batch(statements);
+
+  // Purge edge caches so the new or updated story appears immediately
+  const purgeTask = purgePublicCaches(url.origin, {
+    slugs: [existing.slug, slug],
+    includePublications: approveSuggested.length > 0,
+  });
+  if (ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(purgeTask);
+  } else {
+    await purgeTask;
+  }
+
+  // Email notification (gracefully skipped until Cloudflare Email Service is wired up)
   let emailResult = null;
   try {
     emailResult = await sendAuthorLiveEmail(env, {
@@ -470,12 +482,14 @@ export async function handleAdminPublish(request, env) {
       submissionId: id,
       slug,
       storyUrl: liveStoryUrl,
+      approvedPublicationsCount: approveSuggested.length,
     })
   );
 
   return jsonResponse({
     published: true,
     storyUrl: liveStoryUrl,
+    approvedPublicationsCount: approveSuggested.length,
     emailResult,
   });
 }
@@ -532,7 +546,7 @@ export async function handleAdminDecline(request, env) {
   return jsonResponse({ declined: true, id, reason, emailResult });
 }
 
-export async function handleAdminDelist(request, env) {
+export async function handleAdminDelist(request, env, ctx) {
   if (!(await isAdminAuthorized(request, env))) {
     return jsonResponse({ error: "Unauthorized." }, 401);
   }
@@ -553,23 +567,6 @@ export async function handleAdminDelist(request, env) {
   if (!existing) return jsonResponse({ error: "Submission not found." }, 404);
 
   const slug = slugify(existing.slug || existing.title);
-  let githubResult = null;
-
-  if (env.GITHUB_TOKEN && env.GITHUB_REPO && slug) {
-    const storyPath = `src/stories/${slug}.md`;
-    const existingFile = await githubGetFile(env, storyPath);
-    const placeholder = buildDelistedStoryMarkdown({ dateIso: existing.published_at || existing.created_at });
-    await githubPutFile(
-      env,
-      storyPath,
-      placeholder,
-      `Delist story: ${slug}`,
-      existingFile ? existingFile.sha : null
-    );
-    githubResult = { updated: true, path: storyPath };
-  } else {
-    githubResult = { skipped: true, reason: "GITHUB_TOKEN or GITHUB_REPO not configured" };
-  }
 
   await env.DB.prepare(
     `UPDATE submissions
@@ -578,6 +575,14 @@ export async function handleAdminDelist(request, env) {
   )
     .bind(reason, id)
     .run();
+
+  const url = new URL(request.url);
+  const purgeTask = purgePublicCaches(url.origin, { slugs: [existing.slug, slug] });
+  if (ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(purgeTask);
+  } else {
+    await purgeTask;
+  }
 
   let emailResult = null;
   try {
@@ -600,10 +605,10 @@ export async function handleAdminDelist(request, env) {
 
   console.log(JSON.stringify({ event: "submission_delisted", submissionId: id, slug }));
 
-  return jsonResponse({ delisted: true, id, slug, reason, githubResult, emailResult });
+  return jsonResponse({ delisted: true, id, slug, reason, emailResult });
 }
 
-export async function handleAdminDelete(request, env) {
+export async function handleAdminDelete(request, env, ctx) {
   if (!(await isAdminAuthorized(request, env))) {
     return jsonResponse({ error: "Unauthorized." }, 401);
   }
@@ -621,24 +626,18 @@ export async function handleAdminDelete(request, env) {
 
   const wasOnSite = existing.status === "published" || existing.status === "delisted";
   const slug = slugify(existing.slug || existing.title);
-  let githubResult = null;
-
-  if (wasOnSite && slug) {
-    if (env.GITHUB_TOKEN && env.GITHUB_REPO) {
-      const storyPath = `src/stories/${slug}.md`;
-      const existingFile = await githubGetFile(env, storyPath);
-      if (existingFile && existingFile.sha) {
-        await githubDeleteFile(env, storyPath, `Delete story: ${slug}`, existingFile.sha);
-        githubResult = { deleted: true, path: storyPath };
-      } else {
-        githubResult = { deleted: false, reason: "Story file not found on GitHub" };
-      }
-    } else {
-      githubResult = { skipped: true, reason: "GITHUB_TOKEN or GITHUB_REPO not configured" };
-    }
-  }
 
   await env.DB.prepare("DELETE FROM submissions WHERE id = ?").bind(id).run();
+
+  if (wasOnSite) {
+    const url = new URL(request.url);
+    const purgeTask = purgePublicCaches(url.origin, { slugs: [existing.slug, slug] });
+    if (ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil(purgeTask);
+    } else {
+      await purgeTask;
+    }
+  }
 
   console.log(
     JSON.stringify({
@@ -649,5 +648,5 @@ export async function handleAdminDelete(request, env) {
     })
   );
 
-  return jsonResponse({ deleted: true, id, wasOnSite, githubResult });
+  return jsonResponse({ deleted: true, id, wasOnSite, slug });
 }
