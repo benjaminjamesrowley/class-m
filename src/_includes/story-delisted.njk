@@ -1,0 +1,20 @@
+{% extends "global.njk" %}
+
+{% block headExtra %}
+<meta name="robots" content="noindex, nofollow">
+{% endblock %}
+
+{% block body %}
+<main class="delisted-shell">
+  <div class="delisted-card">
+    <p class="eyebrow">TRANSMISSION ARCHIVED // SIGNAL LOST</p>
+    <h1>This Story Has Been Delisted</h1>
+    <p>
+      The story previously located at this address has been delisted and is no longer part of the {{ site.name }} archive.
+    </p>
+    <a href="/" class="hud-btn hud-btn--accent" style="padding: 9px 16px;">
+      ← RETURN TO MAIN CONSTELLATION
+    </a>
+  </div>
+</main>
+{% endblock %}

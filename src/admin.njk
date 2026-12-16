@@ -6,17 +6,19 @@ eleventyExcludeFromCollections: true
 {% extends "global.njk" %}
 
 {% block body %}
-<div class="subpage-shell" style="max-width: 1120px;">
-  <header class="subpage-header">
+<div class="subpage-shell" style="max-width: 1180px;">
+  <header class="subpage-header" style="flex-wrap: wrap;">
     <a href="/" class="brand-logo">
       <span class="brand-glyph" aria-hidden="true">✦</span>
       <span class="brand-name">{{ site.name }} // ADMIN</span>
     </a>
-    <nav class="hud-nav">
+    <nav class="hud-nav" style="flex-wrap: wrap;">
       <button type="button" class="hud-btn is-active" data-status-tab="paid">READY TO REVIEW</button>
       <button type="button" class="hud-btn" data-status-tab="pending_payment">PENDING</button>
       <button type="button" class="hud-btn" data-status-tab="published">PUBLISHED</button>
+      <button type="button" class="hud-btn" data-status-tab="delisted">DELISTED</button>
       <button type="button" class="hud-btn" data-status-tab="declined">DECLINED</button>
+      <button type="button" class="hud-btn" data-view-tab="insights">INSIGHTS</button>
       <button type="button" id="admin-lock-btn" class="hud-btn" hidden>LOCK</button>
       <a href="/" class="hud-btn">STARFIELD</a>
     </nav>
@@ -24,11 +26,12 @@ eleventyExcludeFromCollections: true
 
   <div id="admin-status" class="form-status" hidden></div>
 
+  <!-- Passphrase Auth Gate -->
   <section class="subpage-card" id="admin-auth-gate" hidden style="max-width: 460px; margin: 28px auto;">
     <p class="eyebrow">RESTRICTED CONSOLE // AUTHENTICATION</p>
     <h1 style="font-size: 1.35rem; margin-bottom: 10px;">Unlock Editorial Queue</h1>
     <p class="form-hint" style="margin-bottom: 18px;">
-      Enter your <code>ADMIN_SECRET</code> passphrase to review, edit, publish, or decline submissions. Stored in this tab only until you close or lock it.
+      Enter your <code>ADMIN_SECRET</code> passphrase to review, edit, publish, delist, or inspect submission insights. Stored in this tab only until you close or lock it.
     </p>
     <form id="admin-auth-form">
       <div class="form-field">
@@ -41,88 +44,266 @@ eleventyExcludeFromCollections: true
     </form>
   </section>
 
-  <div id="admin-workspace" style="display: grid; grid-template-columns: minmax(260px, 320px) 1fr; gap: 20px; align-items: start;">
-    <section class="subpage-card" style="padding: 18px;">
-      <p class="eyebrow">INCOMING TRANSMISSIONS</p>
-      <div id="admin-queue-list" style="display: flex; flex-direction: column; gap: 10px;">
-        <p class="form-hint">Loading submissions...</p>
+  <!-- Main Queue & Editorial Console View -->
+  <div id="admin-workspace" hidden>
+    <div class="admin-search-row">
+      <input
+        id="admin-search-input"
+        type="search"
+        class="retro-input"
+        placeholder="Search across all submissions by title, author, email, slug, ID, or promo code..."
+        autocomplete="off"
+      >
+      <button type="button" id="admin-search-clear" class="hud-btn" hidden>CLEAR</button>
+    </div>
+
+    <div class="admin-layout">
+      <section class="subpage-card" style="padding: 18px;">
+        <div class="drawer-label-row" style="margin-bottom: 10px;">
+          <p class="eyebrow" id="admin-queue-heading" style="margin: 0;">INCOMING TRANSMISSIONS</p>
+          <span id="admin-queue-count" class="form-hint"></span>
+        </div>
+        <div id="admin-queue-list" class="admin-queue-list">
+          <p class="form-hint">Loading submissions...</p>
+        </div>
+      </section>
+
+      <section class="subpage-card" id="admin-editor-panel">
+        <p class="eyebrow">EDITORIAL CONSOLE</p>
+        <p class="form-hint" id="admin-empty-msg">
+          Select a submission on the left to read, edit its Markdown or frontmatter, approve newly suggested journals, publish, decline, delist, or delete it.
+        </p>
+
+        <form id="admin-edit-form" hidden>
+          <input type="hidden" id="edit-id">
+          <div id="edit-meta-pills" class="admin-meta-pills"></div>
+          <div id="edit-reason-box" class="admin-reason-box" hidden></div>
+
+          <div class="form-grid">
+            <div class="form-field">
+              <label for="edit-title" class="form-label">Title</label>
+              <input id="edit-title" class="retro-input" type="text" required>
+            </div>
+            <div class="form-field">
+              <label for="edit-slug" class="form-label">Story Slug (/story/&lt;slug&gt;/)</label>
+              <input id="edit-slug" class="retro-input" type="text" required>
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <div class="form-field">
+              <label for="edit-author-name" class="form-label">Author Name</label>
+              <input id="edit-author-name" class="retro-input" type="text" required>
+            </div>
+            <div class="form-field">
+              <label for="edit-author-id" class="form-label">Author ID (links repeat stories)</label>
+              <input id="edit-author-id" class="retro-input" type="text" required>
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <div class="form-field">
+              <label for="edit-author-bio" class="form-label">Author Bio</label>
+              <input id="edit-author-bio" class="retro-input" type="text">
+            </div>
+            <div class="form-field">
+              <label for="edit-author-website" class="form-label">Author Website</label>
+              <input id="edit-author-website" class="retro-input" type="url">
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <div class="form-field">
+              <label for="edit-genres" class="form-label">Genres (comma-separated)</label>
+              <input id="edit-genres" class="retro-input" type="text">
+            </div>
+            <div class="form-field">
+              <label for="edit-rejected-by" class="form-label">Rejected By (comma-separated)</label>
+              <input id="edit-rejected-by" class="retro-input" type="text">
+            </div>
+          </div>
+
+          <div class="form-field" id="suggested-pubs-wrap" hidden>
+            <div class="form-label">Newly Suggested Publications (check to add to master list)</div>
+            <div id="suggested-pubs-list" class="genre-picker"></div>
+          </div>
+
+          <div class="form-field">
+            <label for="edit-markdown" class="form-label">Story Markdown</label>
+            <textarea id="edit-markdown" class="retro-textarea" style="min-height: 320px;"></textarea>
+          </div>
+
+          <div class="subpage-actions">
+            <button type="submit" id="admin-publish-btn" class="hud-btn hud-btn--accent">
+              PUBLISH TO SITE & EMAIL AUTHOR ✦
+            </button>
+            <button type="button" id="admin-decline-btn" class="hud-btn">
+              DECLINE...
+            </button>
+            <button type="button" id="admin-delist-btn" class="hud-btn" hidden>
+              DEACTIVATE / DELIST...
+            </button>
+            <button type="button" id="admin-delete-btn" class="hud-btn hud-btn--danger">
+              DELETE...
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
+  </div>
+
+  <!-- Insights Dashboard View -->
+  <section id="admin-insights-panel" hidden>
+    <div class="insights-filter-bar">
+      <div class="insights-presets">
+        <span class="drawer-label" style="margin-right: 4px;">PERIOD:</span>
+        <button type="button" class="hud-btn hud-btn--small" data-range-preset="7">7D</button>
+        <button type="button" class="hud-btn hud-btn--small is-active" data-range-preset="30">30D</button>
+        <button type="button" class="hud-btn hud-btn--small" data-range-preset="90">90D</button>
+        <button type="button" class="hud-btn hud-btn--small" data-range-preset="all">ALL TIME</button>
       </div>
-    </section>
-
-    <section class="subpage-card" id="admin-editor-panel">
-      <p class="eyebrow">EDITORIAL CONSOLE</p>
-      <p class="form-hint" id="admin-empty-msg">
-        Select a paid submission on the left to read, edit its Markdown or frontmatter, approve newly suggested journals, and publish directly to GitHub + email the author.
-      </p>
-
-      <form id="admin-edit-form" hidden>
-        <input type="hidden" id="edit-id">
-        <div id="edit-meta-pills" class="admin-meta-pills"></div>
-
-        <div class="form-grid">
-          <div class="form-field">
-            <label for="edit-title" class="form-label">Title</label>
-            <input id="edit-title" class="retro-input" type="text" required>
-          </div>
-          <div class="form-field">
-            <label for="edit-slug" class="form-label">Story Slug (/story/&lt;slug&gt;/)</label>
-            <input id="edit-slug" class="retro-input" type="text" required>
-          </div>
-        </div>
-
-        <div class="form-grid">
-          <div class="form-field">
-            <label for="edit-author-name" class="form-label">Author Name</label>
-            <input id="edit-author-name" class="retro-input" type="text" required>
-          </div>
-          <div class="form-field">
-            <label for="edit-author-id" class="form-label">Author ID (links repeat stories)</label>
-            <input id="edit-author-id" class="retro-input" type="text" required>
-          </div>
-        </div>
-
-        <div class="form-grid">
-          <div class="form-field">
-            <label for="edit-author-bio" class="form-label">Author Bio</label>
-            <input id="edit-author-bio" class="retro-input" type="text">
-          </div>
-          <div class="form-field">
-            <label for="edit-author-website" class="form-label">Author Website</label>
-            <input id="edit-author-website" class="retro-input" type="url">
-          </div>
-        </div>
-
-        <div class="form-grid">
-          <div class="form-field">
-            <label for="edit-genres" class="form-label">Genres (comma-separated)</label>
-            <input id="edit-genres" class="retro-input" type="text">
-          </div>
-          <div class="form-field">
-            <label for="edit-rejected-by" class="form-label">Rejected By (comma-separated)</label>
-            <input id="edit-rejected-by" class="retro-input" type="text">
-          </div>
-        </div>
-
-        <div class="form-field" id="suggested-pubs-wrap" hidden>
-          <div class="form-label">Newly Suggested Publications (check to add to master list)</div>
-          <div id="suggested-pubs-list" class="genre-picker"></div>
-        </div>
-
-        <div class="form-field">
-          <label for="edit-markdown" class="form-label">Story Markdown</label>
-          <textarea id="edit-markdown" class="retro-textarea" style="min-height: 320px;"></textarea>
-        </div>
-
-        <div class="subpage-actions">
-          <button type="submit" id="admin-publish-btn" class="hud-btn hud-btn--accent">
-            PUBLISH TO SITE & EMAIL AUTHOR ✦
-          </button>
-          <button type="button" id="admin-decline-btn" class="hud-btn">
-            DECLINE
-          </button>
-        </div>
+      <form id="insights-date-form" class="insights-dates">
+        <label class="form-hint" for="insights-from">FROM</label>
+        <input id="insights-from" type="date" class="retro-input insights-date-input">
+        <label class="form-hint" for="insights-to">TO</label>
+        <input id="insights-to" type="date" class="retro-input insights-date-input">
+        <button type="submit" class="hud-btn hud-btn--small hud-btn--accent">APPLY</button>
       </form>
-    </section>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <span class="kpi-label">OPEN SUBMISSIONS</span>
+        <span class="kpi-value" id="kpi-open">—</span>
+        <span class="kpi-sub">Ready to review in period</span>
+      </div>
+      <div class="kpi-card" id="kpi-overdue-card">
+        <span class="kpi-label">OPEN &gt; 1 WEEK</span>
+        <span class="kpi-value" id="kpi-overdue">—</span>
+        <span class="kpi-sub">Waiting more than 7 days</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">COMPLETED SUBMISSIONS</span>
+        <span class="kpi-value" id="kpi-total">—</span>
+        <span class="kpi-sub" id="kpi-pending-sub">Paid + promo code entries</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">ACCEPTANCE RATE</span>
+        <span class="kpi-value" id="kpi-acceptance">—</span>
+        <span class="kpi-sub" id="kpi-decided-sub">Of reviewed submissions</span>
+      </div>
+    </div>
+
+    <div class="charts-grid">
+      <article class="chart-card">
+        <div class="chart-card-head">
+          <h2 class="chart-card-title">PROPORTION ACCEPTED</h2>
+          <span class="chart-card-stat" id="chart-acceptance-stat"></span>
+        </div>
+        <div id="chart-acceptance" class="pie-layout"></div>
+      </article>
+
+      <article class="chart-card">
+        <div class="chart-card-head">
+          <h2 class="chart-card-title">WHERE DID YOU HEAR FROM US?</h2>
+          <span class="chart-card-stat" id="chart-referral-stat"></span>
+        </div>
+        <div id="chart-referral" class="pie-layout"></div>
+      </article>
+
+      <article class="chart-card">
+        <div class="chart-card-head">
+          <h2 class="chart-card-title">PAID VS. PROMO CODE</h2>
+          <span class="chart-card-stat" id="chart-payment-stat"></span>
+        </div>
+        <div id="chart-payment" class="pie-layout"></div>
+      </article>
+    </div>
+
+    <article class="chart-card">
+      <div class="chart-card-head">
+        <h2 class="chart-card-title">SUBMISSIONS OVER TIME</h2>
+        <div class="line-chart-legend">
+          <span class="line-chart-legend-item">
+            <span class="pie-swatch" style="background: #ff9a62;"></span>
+            <span>All Submissions (Paid + Promo)</span>
+          </span>
+          <span class="line-chart-legend-item">
+            <span class="pie-swatch" style="background: #ff5e42;"></span>
+            <span>Paid ($3) Submissions</span>
+          </span>
+        </div>
+      </div>
+      <div id="chart-over-time" class="line-chart-wrap"></div>
+    </article>
+  </section>
+</div>
+
+<!-- Decline Reason Modal -->
+<div id="decline-modal" class="admin-modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="decline-modal-title">
+  <div class="admin-modal">
+    <p class="eyebrow">EDITORIAL ACTION // DECLINE SUBMISSION</p>
+    <h2 id="decline-modal-title">Decline & Notify Author</h2>
+    <p class="form-hint" id="decline-modal-summary" style="margin-bottom: 12px;"></p>
+    <form id="decline-modal-form">
+      <div class="reason-chips" data-reason-target="decline-reason-input">
+        <button type="button" class="tag-chip" data-reason-text="We detected content that appears to be plagiarized or not original work.">Plagiarism</button>
+        <button type="button" class="tag-chip" data-reason-text="This submission violates our content policy against hate speech, harassment, or abusive material.">Hate speech / Abuse</button>
+        <button type="button" class="tag-chip" data-reason-text="This submission does not meet our formatting, length, or rejection guidelines.">Guidelines mismatch</button>
+        <button type="button" class="tag-chip" data-reason-text="This submission appears to be spam or non-literary promotional content.">Spam</button>
+      </div>
+      <div class="form-field">
+        <label for="decline-reason-input" class="form-label">Explanation sent to author *</label>
+        <textarea id="decline-reason-input" class="retro-textarea" style="min-height: 120px;" required placeholder="Explain why this story is being declined. This message will be included in the email sent to the author."></textarea>
+      </div>
+      <div class="subpage-actions" style="margin-top: 14px;">
+        <button type="submit" id="decline-confirm-btn" class="hud-btn hud-btn--danger">CONFIRM DECLINE & EMAIL</button>
+        <button type="button" class="hud-btn" data-close-modal="decline-modal">CANCEL</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Deactivate / Delist Published Story Modal -->
+<div id="delist-modal" class="admin-modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="delist-modal-title">
+  <div class="admin-modal">
+    <p class="eyebrow">EDITORIAL ACTION // DEACTIVATE PUBLISHED STORY</p>
+    <h2 id="delist-modal-title">Delist Story & Notify Author</h2>
+    <p class="form-hint" id="delist-modal-summary" style="margin-bottom: 12px;"></p>
+    <p class="form-hint" style="margin-bottom: 12px;">
+      Delisting removes the story from the 3D starfield and replaces its URL with a neutral page stating that the story has been delisted (without displaying the reason) and linking back to the main constellation.
+    </p>
+    <form id="delist-modal-form">
+      <div class="reason-chips" data-reason-target="delist-reason-input">
+        <button type="button" class="tag-chip" data-reason-text="Removed at the author's request.">Author requested removal</button>
+        <button type="button" class="tag-chip" data-reason-text="This story was delisted after plagiarism or copyright concerns were identified.">Plagiarism detected</button>
+        <button type="button" class="tag-chip" data-reason-text="This story was delisted due to a policy violation.">Policy violation</button>
+      </div>
+      <div class="form-field">
+        <label for="delist-reason-input" class="form-label">Explanation sent to author *</label>
+        <textarea id="delist-reason-input" class="retro-textarea" style="min-height: 120px;" required placeholder="Explain why this story is being deactivated/delisted. Sent privately to the author; never shown publicly."></textarea>
+      </div>
+      <div class="subpage-actions" style="margin-top: 14px;">
+        <button type="submit" id="delist-confirm-btn" class="hud-btn hud-btn--danger">CONFIRM DELIST & EMAIL</button>
+        <button type="button" class="hud-btn" data-close-modal="delist-modal">CANCEL</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Delete Entry Confirmation Modal -->
+<div id="delete-modal" class="admin-modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="delete-modal-title">
+  <div class="admin-modal">
+    <p class="eyebrow">DANGER ZONE // PERMANENT DELETION</p>
+    <h2 id="delete-modal-title">Permanently Delete Entry?</h2>
+    <p class="form-hint" id="delete-modal-summary" style="margin-bottom: 12px;"></p>
+    <div id="delete-published-warning" class="admin-modal-warning" hidden>
+      <strong>WARNING — LIVE SITE REMOVAL:</strong> This story is currently on the site. Permanently deleting it will erase the database record <strong>AND</strong> remove <code>src/stories/&lt;slug&gt;.md</code> from GitHub so the page is deleted from the site (visitors to the old URL will get a 404, and no email is sent). If you want the old link to show a neutral "delisted" notice instead, use <strong>Deactivate / Delist</strong>.
+    </div>
+    <div class="subpage-actions" style="margin-top: 16px;">
+      <button type="button" id="delete-confirm-btn" class="hud-btn hud-btn--danger">PERMANENTLY DELETE</button>
+      <button type="button" class="hud-btn" data-close-modal="delete-modal">CANCEL</button>
+    </div>
   </div>
 </div>
 

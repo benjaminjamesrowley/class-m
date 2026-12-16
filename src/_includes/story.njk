@@ -1,3 +1,8 @@
+{% if delisted %}
+{% set pageTitle = "Story Delisted" %}
+{% set pageDescription = "This story has been delisted from the Class-M archive." %}
+{% include "story-delisted.njk" %}
+{% else %}
 {% set authorInfo = collections.authors | findAuthorById(authorId) %}
 {% set wc = wordCount or (page | wordCount) %}
 {% set initialStorySlug = page.fileSlug %}
@@ -20,3 +25,4 @@
   html: content
 } %}
 {% include "starfield-shell.njk" %}
+{% endif %}

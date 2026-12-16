@@ -113,6 +113,18 @@ export function buildAuthorBioMarkdown({ authorId, authorName, authorWebsite, au
   return lines.join("\n");
 }
 
+export function buildDelistedStoryMarkdown({ dateIso }) {
+  const datePart = (dateIso || new Date().toISOString()).slice(0, 10);
+  return [
+    "---",
+    'title: "Story Delisted"',
+    `date: ${datePart}`,
+    "delisted: true",
+    "---",
+    "",
+  ].join("\n");
+}
+
 // Web Crypto Stripe Webhook HMAC-SHA256 verification (with 5-minute replay tolerance)
 export async function verifyStripeSignature(rawBody, sigHeader, secret, toleranceSeconds = 300) {
   if (!sigHeader || !secret) return false;
@@ -225,13 +237,36 @@ export async function githubPutFile(env, path, content, message, existingSha = n
   return res.json();
 }
 
-export async function sendAuthorLiveEmail(env, { to, authorName, title, storyUrl, rejectedBy }) {
+export async function githubDeleteFile(env, path, message, existingSha) {
+  const branch = env.GITHUB_BRANCH || "main";
+  const res = await fetch(`https://api.github.com/repos/${env.GITHUB_REPO}/contents/${path}`, {
+    method: "DELETE",
+    headers: {
+      Authorization: `Bearer ${env.GITHUB_TOKEN}`,
+      Accept: "application/vnd.github+json",
+      "Content-Type": "application/json",
+      "User-Agent": "class-m-publisher",
+    },
+    body: JSON.stringify({
+      message,
+      sha: existingSha,
+      branch,
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`GitHub DELETE ${path} failed (${res.status}): ${errText}`);
+  }
+  return res.json();
+}
+
+async function sendResendTextEmail(env, { to, subject, text }) {
   if (!env.RESEND_API_KEY) {
     return { skipped: true, reason: "RESEND_API_KEY not configured" };
   }
 
   const from = env.EMAIL_FROM || "Class-M <hello@class-m.org>";
-  const rejectionList = (rejectedBy || []).join(", ");
 
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
@@ -242,24 +277,8 @@ export async function sendAuthorLiveEmail(env, { to, authorName, title, storyUrl
     body: JSON.stringify({
       from,
       to: [to],
-      subject: `Your star is live on Class-M: "${title}"`,
-      text: [
-        `Hi ${authorName},`,
-        "",
-        `Good news — your story "${title}" is now shining in the Class-M starfield!`,
-        "",
-        `Direct link to your star:`,
-        storyUrl,
-        "",
-        rejectionList ? `Recorded rejections: ${rejectionList}` : "",
-        "",
-        "Feel free to share your direct star link on Substack, Instagram, or anywhere else — visitors land straight on your story.",
-        "",
-        "Thanks for sending a red dwarf our way,",
-        "CLASS-M",
-      ]
-        .filter((line) => line !== undefined)
-        .join("\n"),
+      subject,
+      text,
     }),
   });
 
@@ -268,4 +287,69 @@ export async function sendAuthorLiveEmail(env, { to, authorName, title, storyUrl
     throw new Error(`Resend email failed (${res.status}): ${errText}`);
   }
   return res.json();
+}
+
+export async function sendAuthorLiveEmail(env, { to, authorName, title, storyUrl, rejectedBy }) {
+  const rejectionList = (rejectedBy || []).join(", ");
+  return sendResendTextEmail(env, {
+    to,
+    subject: `Your star is live on Class-M: "${title}"`,
+    text: [
+      `Hi ${authorName},`,
+      "",
+      `Good news — your story "${title}" is now shining in the Class-M starfield!`,
+      "",
+      "Direct link to your star:",
+      storyUrl,
+      "",
+      rejectionList ? `Recorded rejections: ${rejectionList}` : "",
+      "",
+      "Feel free to share your direct star link on Substack, Instagram, or anywhere else — visitors land straight on your story.",
+      "",
+      "Thanks for sending a red dwarf our way,",
+      "CLASS-M",
+    ]
+      .filter((line) => line !== undefined)
+      .join("\n"),
+  });
+}
+
+export async function sendAuthorDeclinedEmail(env, { to, authorName, title, reason }) {
+  return sendResendTextEmail(env, {
+    to,
+    subject: `Update on your Class-M submission: "${title}"`,
+    text: [
+      `Hi ${authorName},`,
+      "",
+      `Thank you for submitting "${title}" to Class-M. After editorial review, we are unable to publish this piece.`,
+      "",
+      "Editorial note:",
+      reason,
+      "",
+      "If you believe this was a mistake or have questions, simply reply to this email.",
+      "",
+      "Best regards,",
+      "CLASS-M",
+    ].join("\n"),
+  });
+}
+
+export async function sendAuthorDelistedEmail(env, { to, authorName, title, reason }) {
+  return sendResendTextEmail(env, {
+    to,
+    subject: `Your story has been delisted from Class-M: "${title}"`,
+    text: [
+      `Hi ${authorName},`,
+      "",
+      `This is a confirmation that your story "${title}" has been delisted from the Class-M archive. Anyone visiting the previous link will see a neutral notice that the story is no longer listed.`,
+      "",
+      "Note regarding this change:",
+      reason,
+      "",
+      "If you have any questions, please reply to this email.",
+      "",
+      "Best regards,",
+      "CLASS-M",
+    ].join("\n"),
+  });
 }

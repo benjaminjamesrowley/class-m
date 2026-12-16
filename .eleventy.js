@@ -77,15 +77,18 @@ module.exports = function (eleventyConfig) {
   /* //////////////////////////////////////////////////
   COLLECTIONS
   */ //////////////////////////////////////////////////
+  const isLiveStory = (story) => !(story && story.data && story.data.delisted === true);
+
   eleventyConfig.addCollection("stories", (collectionApi) => {
     return collectionApi
       .getFilteredByGlob("src/stories/*.md")
+      .filter(isLiveStory)
       .sort((a, b) => b.date - a.date);
   });
 
   eleventyConfig.addCollection("authors", async (collectionApi) => {
     const bios = collectionApi.getFilteredByGlob("src/AuthorBios/*.md");
-    const stories = collectionApi.getFilteredByGlob("src/stories/*.md");
+    const stories = collectionApi.getFilteredByGlob("src/stories/*.md").filter(isLiveStory);
 
     const authors = [];
     for (const bio of bios) {
@@ -108,7 +111,7 @@ module.exports = function (eleventyConfig) {
 
   // Unique constellations for static deep-link pages (SEO + OpenGraph)
   eleventyConfig.addCollection("genreConstellations", (collectionApi) => {
-    const stories = collectionApi.getFilteredByGlob("src/stories/*.md");
+    const stories = collectionApi.getFilteredByGlob("src/stories/*.md").filter(isLiveStory);
     const map = new Map();
     for (const story of stories) {
       const genres = Array.isArray(story.data.genres) ? story.data.genres : [];
@@ -125,7 +128,7 @@ module.exports = function (eleventyConfig) {
   });
 
   eleventyConfig.addCollection("venueConstellations", (collectionApi) => {
-    const stories = collectionApi.getFilteredByGlob("src/stories/*.md");
+    const stories = collectionApi.getFilteredByGlob("src/stories/*.md").filter(isLiveStory);
     const map = new Map();
     for (const story of stories) {
       const venues = Array.isArray(story.data.rejectedBy) ? story.data.rejectedBy : [];

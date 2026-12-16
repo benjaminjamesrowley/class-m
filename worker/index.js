@@ -3,6 +3,9 @@ import { handleCreateCheckout } from "./routes/create-checkout.js";
 import { handleStripeWebhook } from "./routes/stripe-webhook.js";
 import {
   handleAdminDecline,
+  handleAdminDelete,
+  handleAdminDelist,
+  handleAdminInsights,
   handleAdminPublish,
   handleAdminSubmissions,
 } from "./routes/admin.js";
@@ -63,6 +66,11 @@ export default {
         return await handleAdminSubmissions(request, env);
       }
 
+      if (pathname === "/api/admin/insights") {
+        if (method !== "GET") return jsonResponse({ error: "Method not allowed." }, 405);
+        return await handleAdminInsights(request, env);
+      }
+
       if (pathname === "/api/admin/publish") {
         if (method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
         return await handleAdminPublish(request, env);
@@ -71,6 +79,16 @@ export default {
       if (pathname === "/api/admin/decline") {
         if (method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
         return await handleAdminDecline(request, env);
+      }
+
+      if (pathname === "/api/admin/delist") {
+        if (method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
+        return await handleAdminDelist(request, env);
+      }
+
+      if (pathname === "/api/admin/delete") {
+        if (method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
+        return await handleAdminDelete(request, env);
       }
 
       if (pathname.startsWith("/api/")) {

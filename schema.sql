@@ -1,6 +1,6 @@
 CREATE TABLE IF NOT EXISTS submissions (
   id TEXT PRIMARY KEY,
-  status TEXT NOT NULL DEFAULT 'pending_payment', -- pending_payment | paid | published | declined
+  status TEXT NOT NULL DEFAULT 'pending_payment', -- pending_payment | paid | published | declined | delisted
   title TEXT NOT NULL,
   slug TEXT NOT NULL,
   author_id TEXT NOT NULL,
@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS submissions (
   promo_code TEXT DEFAULT '',
   stripe_session_id TEXT,
   published_url TEXT,
+  status_reason TEXT DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
   published_at TEXT
