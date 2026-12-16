@@ -5,6 +5,7 @@ import {
   handleConstellationPage,
   handleGetPublications,
   handleGetStories,
+  handleGetStoriesBatch,
   handleGetStoryBySlug,
   handleStoryPage,
 } from "./routes/public.js";
@@ -67,6 +68,10 @@ export default {
 
       if (pathname === "/api/stories" && method === "GET") {
         return await handleGetStories(request, env, ctx);
+      }
+
+      if (pathname === "/api/stories/batch" && method === "GET") {
+        return await handleGetStoriesBatch(request, env, ctx);
       }
 
       const storyApiMatch = pathname.match(/^\/api\/stories\/([^/]+)\/?$/);

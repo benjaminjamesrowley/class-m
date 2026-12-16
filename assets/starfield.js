@@ -97,12 +97,19 @@
 
   // Catalog & filter state
   const MAX_SLOTS_PER_SECTOR = 64; // Keeps 3D rendering at 60 FPS even with 10,000+ stories
+  const VIEWPORT_PREFETCH_BATCH_SIZE = 15; // Nearest uncached stars prefetched per settled view
+  const MAX_SESSION_PREFETCH = 75; // Soft per-session cap for automatic viewport prefetching
   let stories = [];
   let starPropsBySlug = new Map(); // Deterministic visual star properties per story
   let sectorSlots = []; // Repeating sector star slots inside [0, SECTOR_SIZE)^3
   let primarySlotBySlug = new Map(); // Single canonical 3D star per unique story (used for finite constellations)
   let dustParticles = []; // Faint non-interactive deep-space dust
   const storyDetailCache = new Map(); // slug -> full story object with html + authorBioHtml
+  const inFlightStoryPromises = new Map(); // slug -> Promise<detail> (dedupes batch, hover & click)
+  let sessionPrefetchedCount = 0;
+  let lastHoveredSlug = "";
+  let viewportPrefetchTimer = null;
+  let lastPrefetchCam = null;
   let activeStorySlug = app.dataset.initialStory || "";
 
   const filter = {
@@ -473,6 +480,7 @@
     if (autoFocus && hasActiveFilter()) {
       focusConstellation();
     }
+    scheduleViewportPrefetch(450);
   }
 
   // =========================================================================
@@ -776,20 +784,138 @@
     overlayFooter.appendChild(bioWrap);
   }
 
-  async function loadStoryDetail(slug) {
+  function isSaveDataEnabled() {
+    try {
+      return Boolean(navigator.connection && navigator.connection.saveData);
+    } catch {
+      return false;
+    }
+  }
+
+  function loadStoryDetail(slug) {
     if (storyDetailCache.has(slug)) {
-      return storyDetailCache.get(slug);
+      return Promise.resolve(storyDetailCache.get(slug));
     }
-    const res = await fetch(`/api/stories/${encodeURIComponent(slug)}`);
-    if (res.status === 410) {
-      throw new Error("This story has been delisted from the Class-M archive.");
+    if (inFlightStoryPromises.has(slug)) {
+      return inFlightStoryPromises.get(slug);
     }
-    if (!res.ok) {
-      throw new Error(`Could not load story (HTTP ${res.status}).`);
+
+    const promise = fetch(`/api/stories/${encodeURIComponent(slug)}`)
+      .then(async (res) => {
+        if (res.status === 410) {
+          throw new Error("This story has been delisted from the Class-M archive.");
+        }
+        if (!res.ok) {
+          throw new Error(`Could not load story (HTTP ${res.status}).`);
+        }
+        const detail = await res.json();
+        storyDetailCache.set(slug, detail);
+        return detail;
+      })
+      .finally(() => {
+        if (inFlightStoryPromises.get(slug) === promise) {
+          inFlightStoryPromises.delete(slug);
+        }
+      });
+
+    inFlightStoryPromises.set(slug, promise);
+    return promise;
+  }
+
+  function prefetchSingleStory(slug) {
+    if (!slug || storyDetailCache.has(slug) || inFlightStoryPromises.has(slug)) return;
+    loadStoryDetail(slug).catch(() => {});
+  }
+
+  function prefetchStoryBatch(slugs) {
+    const needed = slugs.filter(
+      (slug) => slug && !storyDetailCache.has(slug) && !inFlightStoryPromises.has(slug)
+    );
+    if (!needed.length) return;
+
+    const sorted = needed.slice(0, VIEWPORT_PREFETCH_BATCH_SIZE).sort();
+    sessionPrefetchedCount += sorted.length;
+
+    const batchPromise = fetch(
+      `/api/stories/batch?slugs=${sorted.map(encodeURIComponent).join(",")}`
+    )
+      .then((res) => (res.ok ? res.json() : { stories: {} }))
+      .then((payload) => {
+        const map = (payload && payload.stories) || {};
+        for (const [slug, detail] of Object.entries(map)) {
+          storyDetailCache.set(slug, detail);
+        }
+        return map;
+      })
+      .catch(() => ({}));
+
+    for (const slug of sorted) {
+      const slugPromise = batchPromise
+        .then((map) => {
+          if (map[slug]) return map[slug];
+          // Fall back to single fetch if batch missed it (e.g. transient error)
+          return fetch(`/api/stories/${encodeURIComponent(slug)}`).then(async (res) => {
+            if (res.status === 410) {
+              throw new Error("This story has been delisted from the Class-M archive.");
+            }
+            if (!res.ok) throw new Error(`Could not load story (HTTP ${res.status}).`);
+            const detail = await res.json();
+            storyDetailCache.set(slug, detail);
+            return detail;
+          });
+        })
+        .finally(() => {
+          if (inFlightStoryPromises.get(slug) === slugPromise) {
+            inFlightStoryPromises.delete(slug);
+          }
+        });
+
+      inFlightStoryPromises.set(slug, slugPromise);
     }
-    const detail = await res.json();
-    storyDetailCache.set(slug, detail);
-    return detail;
+  }
+
+  function runViewportPrefetch() {
+    if (isSaveDataEnabled() || sessionPrefetchedCount >= MAX_SESSION_PREFETCH) return;
+    if (!lastRenderedStars.length) return;
+
+    const remainingBudget = MAX_SESSION_PREFETCH - sessionPrefetchedCount;
+    const limit = Math.min(VIEWPORT_PREFETCH_BATCH_SIZE, remainingBudget);
+    if (limit <= 0) return;
+
+    // Prioritize the closest visible stars (largest, brightest, most likely to be clicked)
+    const nearest = lastRenderedStars.slice().sort((a, b) => a.dz - b.dz);
+    const toFetch = [];
+    const seen = new Set();
+
+    for (const star of nearest) {
+      const slug = star.slot && star.slot.story && star.slot.story.slug;
+      if (!slug || seen.has(slug)) continue;
+      seen.add(slug);
+      if (storyDetailCache.has(slug) || inFlightStoryPromises.has(slug)) continue;
+      toFetch.push(slug);
+      if (toFetch.length >= limit) break;
+    }
+
+    if (toFetch.length) {
+      prefetchStoryBatch(toFetch);
+    }
+  }
+
+  function scheduleViewportPrefetch(delayMs = 350) {
+    if (isSaveDataEnabled() || sessionPrefetchedCount >= MAX_SESSION_PREFETCH) return;
+    if (viewportPrefetchTimer) window.clearTimeout(viewportPrefetchTimer);
+    viewportPrefetchTimer = window.setTimeout(() => {
+      viewportPrefetchTimer = null;
+      runViewportPrefetch();
+    }, delayMs);
+  }
+
+  function getNextStoryFor(slug) {
+    const pool = getMatchingStories();
+    const list = pool.length ? pool : stories;
+    if (list.length < 2) return null;
+    const idx = list.findIndex((s) => s.slug === slug);
+    return list[(idx + 1) % list.length] || null;
   }
 
   function openStoryOverlay(story, { pushHistory = true } = {}) {
@@ -895,6 +1021,12 @@
 
     if (pushHistory && window.location.pathname !== story.url) {
       window.history.pushState({ storySlug: story.slug, filter: { ...filter } }, "", story.url);
+    }
+
+    // Quietly prefetch the next star so "NEXT STAR →" opens instantaneously
+    const nextStory = getNextStoryFor(story.slug);
+    if (nextStory && nextStory.slug !== story.slug) {
+      prefetchSingleStory(nextStory.slug);
     }
   }
 
@@ -1381,6 +1513,13 @@
 
     canvas.classList.toggle("is-hovering-star", Boolean(hoveredStar));
 
+    // Prefetch hovered star while user reads the target reticle title card
+    const nextHoverSlug = hoveredStar ? hoveredStar.slot.story.slug : "";
+    if (nextHoverSlug && nextHoverSlug !== lastHoveredSlug) {
+      prefetchSingleStory(nextHoverSlug);
+    }
+    lastHoveredSlug = nextHoverSlug;
+
     for (const star of projected) {
       if (star === hoveredStar) continue;
       drawStar(star, time, false, filterActive);
@@ -1390,6 +1529,29 @@
     }
 
     lastRenderedStars = filterActive ? matchingProjected : projected;
+
+    // Trigger settled-viewport batch prefetch after initial render or significant camera movement
+    const cameraSettled =
+      !isDragging &&
+      !camera.target &&
+      Math.abs(camera.vx) < 0.2 &&
+      Math.abs(camera.vy) < 0.2 &&
+      Math.abs(camera.vz) < 0.2;
+
+    if (cameraSettled && lastRenderedStars.length) {
+      const movedFar =
+        !lastPrefetchCam ||
+        Math.hypot(
+          camera.x - lastPrefetchCam.x,
+          camera.y - lastPrefetchCam.y,
+          camera.z - lastPrefetchCam.z
+        ) > 220;
+      if (movedFar) {
+        const isFirstPrefetch = !lastPrefetchCam;
+        lastPrefetchCam = { x: camera.x, y: camera.y, z: camera.z };
+        scheduleViewportPrefetch(isFirstPrefetch ? 50 : 350);
+      }
+    }
 
     // Update HUD telemetry coordinates
     if (coordXEl) coordXEl.textContent = formatCoord(camera.x);
@@ -1432,6 +1594,22 @@
       activePinchDist = null;
       lastPinchMid = null;
       canvas.classList.add("is-dragging");
+
+      // Speculative pointerdown prefetch gives touch/mobile taps an ~80-150ms head start
+      let touchedStar = null;
+      let bestTouchDist = Infinity;
+      for (let i = lastRenderedStars.length - 1; i >= 0; i--) {
+        const star = lastRenderedStars[i];
+        const hitR = Math.max(20, star.radius * 2.8);
+        const dist = Math.hypot(star.sx - event.clientX, star.sy - event.clientY);
+        if (dist <= hitR && dist < bestTouchDist) {
+          bestTouchDist = dist;
+          touchedStar = star;
+        }
+      }
+      if (touchedStar) {
+        prefetchSingleStory(touchedStar.slot.story.slug);
+      }
     } else if (activePointers.size === 2) {
       // Enter clean 2-finger pinch mode: stop single-finger pan momentum
       isDragging = false;

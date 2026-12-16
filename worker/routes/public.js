@@ -326,6 +326,68 @@ export async function handleGetStoryBySlug(request, env, ctx, rawSlug) {
 }
 
 // =========================================================================
+// GET /api/stories/batch?slugs=a,b,c — Batched story detail prefetch (max 20)
+// =========================================================================
+const MAX_BATCH_SLUGS = 20;
+
+export async function handleGetStoriesBatch(request, env, ctx) {
+  if (!env.DB) {
+    return jsonResponse({ error: "D1 database binding (DB) is not configured." }, 503);
+  }
+
+  const url = new URL(request.url);
+  const rawParam = url.searchParams.get("slugs") || "";
+  const uniqueSlugs = Array.from(
+    new Set(
+      rawParam
+        .split(",")
+        .map((s) => slugify(s.trim()))
+        .filter(Boolean)
+    )
+  )
+    .slice(0, MAX_BATCH_SLUGS)
+    .sort();
+
+  if (!uniqueSlugs.length) {
+    return jsonResponse({ stories: {} }, 200, { "Cache-Control": "public, max-age=60" });
+  }
+
+  const cachePath = `/api/stories/batch?slugs=${uniqueSlugs.map(encodeURIComponent).join(",")}`;
+  const cached = await getCachedResponse(url.origin, cachePath);
+  if (cached) return cached;
+
+  const placeholders = uniqueSlugs.map(() => "?").join(", ");
+  const { results } = await env.DB.prepare(
+    `SELECT s.slug, s.title, s.status, s.author_id,
+            COALESCE(NULLIF(a.name, ''), s.author_name) AS author_name,
+            COALESCE(NULLIF(a.bio_html, ''), '') AS author_bio_html,
+            COALESCE(NULLIF(a.bio_markdown, ''), s.author_bio, '') AS author_bio_markdown,
+            COALESCE(NULLIF(a.website, ''), s.author_website, '') AS author_website,
+            s.genres_json, s.rejected_by_json, s.word_count,
+            s.markdown, s.rendered_html,
+            COALESCE(s.published_at, s.created_at) AS display_date
+     FROM submissions s
+     LEFT JOIN authors a ON a.id = s.author_id
+     WHERE s.status = 'published' AND s.slug IN (${placeholders})`
+  )
+    .bind(...uniqueSlugs)
+    .all();
+
+  const storiesBySlug = {};
+  for (const row of results || []) {
+    storiesBySlug[row.slug] = storyRowToDetail(row);
+  }
+
+  const response = jsonResponse(
+    { stories: storiesBySlug },
+    200,
+    { "Cache-Control": "public, max-age=60, s-maxage=60" }
+  );
+  putCachedResponse(url.origin, cachePath, response, ctx);
+  return response;
+}
+
+// =========================================================================
 // GET /api/publications & /publications.json — Static seed + D1-approved venues
 // =========================================================================
 export async function handleGetPublications(request, env, ctx) {
