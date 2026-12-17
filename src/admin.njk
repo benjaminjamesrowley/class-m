@@ -256,6 +256,12 @@ eleventyExcludeFromCollections: true
         <label for="decline-reason-input" class="form-label">Explanation sent to author *</label>
         <textarea id="decline-reason-input" class="retro-textarea" style="min-height: 120px;" required placeholder="Explain why this story is being declined. This message will be included in the email sent to the author."></textarea>
       </div>
+      <div class="form-field" style="margin-bottom: 10px;">
+        <label class="checkbox-row">
+          <input id="decline-send-email" type="checkbox" checked>
+          <span>Send decline notification email to author (uncheck for silent spam/test declines)</span>
+        </label>
+      </div>
       <div class="subpage-actions" style="margin-top: 14px;">
         <button type="submit" id="decline-confirm-btn" class="hud-btn hud-btn--danger">CONFIRM DECLINE & EMAIL</button>
         <button type="button" class="hud-btn" data-close-modal="decline-modal">CANCEL</button>
@@ -282,6 +288,12 @@ eleventyExcludeFromCollections: true
       <div class="form-field">
         <label for="delist-reason-input" class="form-label">Explanation sent to author *</label>
         <textarea id="delist-reason-input" class="retro-textarea" style="min-height: 120px;" required placeholder="Explain why this story is being deactivated/delisted. Sent privately to the author; never shown publicly."></textarea>
+      </div>
+      <div class="form-field" style="margin-bottom: 10px;">
+        <label class="checkbox-row">
+          <input id="delist-send-email" type="checkbox" checked>
+          <span>Send delisting confirmation email to author</span>
+        </label>
       </div>
       <div class="subpage-actions" style="margin-top: 14px;">
         <button type="submit" id="delist-confirm-btn" class="hud-btn hud-btn--danger">CONFIRM DELIST & EMAIL</button>

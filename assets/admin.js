@@ -45,12 +45,14 @@
   const declineModalSummary = document.getElementById("decline-modal-summary");
   const declineModalForm = document.getElementById("decline-modal-form");
   const declineReasonInput = document.getElementById("decline-reason-input");
+  const declineSendEmail = document.getElementById("decline-send-email");
   const declineConfirmBtn = document.getElementById("decline-confirm-btn");
 
   const delistModal = document.getElementById("delist-modal");
   const delistModalSummary = document.getElementById("delist-modal-summary");
   const delistModalForm = document.getElementById("delist-modal-form");
   const delistReasonInput = document.getElementById("delist-reason-input");
+  const delistSendEmail = document.getElementById("delist-send-email");
   const delistConfirmBtn = document.getElementById("delist-confirm-btn");
 
   const deleteModal = document.getElementById("delete-modal");
@@ -182,7 +184,11 @@
 
   function formatEmailNote(emailResult) {
     if (!emailResult) return "";
-    if (emailResult.skipped) return "Author email skipped (not enabled yet).";
+    if (emailResult.skipped) {
+      return emailResult.reason
+        ? `Author email skipped (${emailResult.reason}).`
+        : "Author email skipped.";
+    }
     if (emailResult.error) return `Author email failed: ${emailResult.error}.`;
     return "Author notified by email.";
   }
@@ -640,7 +646,8 @@
           ? `Added ${data.approvedPublicationsCount} publication${data.approvedPublicationsCount === 1 ? "" : "s"} to directory.`
           : "";
       const emailNote = formatEmailNote(data.emailResult);
-      const summary = ["Published live!", pubNote, emailNote, `Live URL: ${data.storyUrl}`]
+      const lead = data.updatedExisting ? "Live story updated!" : "Published live!";
+      const summary = [lead, pubNote, emailNote, `Live URL: ${data.storyUrl}`]
         .filter(Boolean)
         .join(" ");
       showStatus(summary, "success");
@@ -655,9 +662,21 @@
   });
 
   // Open Decline Modal
+  function syncDeclineBtnLabel() {
+    if (!declineConfirmBtn) return;
+    const send = !declineSendEmail || declineSendEmail.checked;
+    declineConfirmBtn.textContent = send ? "CONFIRM DECLINE & EMAIL" : "CONFIRM DECLINE (NO EMAIL)";
+  }
+
+  if (declineSendEmail) {
+    declineSendEmail.addEventListener("change", syncDeclineBtnLabel);
+  }
+
   declineBtn.addEventListener("click", () => {
     if (!selectedItem) return;
     declineReasonInput.value = "";
+    if (declineSendEmail) declineSendEmail.checked = true;
+    syncDeclineBtnLabel();
     declineModalSummary.textContent = `Story: "${selectedItem.title}" by ${selectedItem.author_name} (${selectedItem.email})`;
     openModal(declineModal);
     declineReasonInput.focus();
@@ -669,6 +688,7 @@
       if (!selectedItem) return;
       const reason = declineReasonInput.value.trim();
       if (!reason) return;
+      const sendEmail = !declineSendEmail || declineSendEmail.checked;
 
       declineConfirmBtn.disabled = true;
       declineConfirmBtn.textContent = "DECLINING...";
@@ -678,7 +698,7 @@
         const res = await fetch("/api/admin/decline", {
           method: "POST",
           headers: buildAuthHeaders({ "Content-Type": "application/json" }),
-          body: JSON.stringify({ id: selectedItem.id, reason }),
+          body: JSON.stringify({ id: selectedItem.id, reason, sendEmail }),
         });
         const data = await res.json().catch(() => ({}));
         if (res.status === 401) {
@@ -690,23 +710,35 @@
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 
         closeModal(declineModal);
-        showStatus(`Submission declined. ${formatEmailNote(data.emailResult)}`, "success");
+        showStatus(`Submission declined. ${formatEmailNote(data.emailResult)}`.trim(), "success");
         resetEditor();
         fetchQueue(currentStatus);
       } catch (err) {
         showStatus(err.message, "error");
       } finally {
         declineConfirmBtn.disabled = false;
-        declineConfirmBtn.textContent = "CONFIRM DECLINE & EMAIL";
+        syncDeclineBtnLabel();
       }
     });
   }
 
   // Open Delist Modal
+  function syncDelistBtnLabel() {
+    if (!delistConfirmBtn) return;
+    const send = !delistSendEmail || delistSendEmail.checked;
+    delistConfirmBtn.textContent = send ? "CONFIRM DELIST & EMAIL" : "CONFIRM DELIST (NO EMAIL)";
+  }
+
+  if (delistSendEmail) {
+    delistSendEmail.addEventListener("change", syncDelistBtnLabel);
+  }
+
   if (delistBtn) {
     delistBtn.addEventListener("click", () => {
       if (!selectedItem) return;
       delistReasonInput.value = "";
+      if (delistSendEmail) delistSendEmail.checked = true;
+      syncDelistBtnLabel();
       delistModalSummary.textContent = `Story: "${selectedItem.title}" by ${selectedItem.author_name} (${selectedItem.email}) · /story/${selectedItem.slug}/`;
       openModal(delistModal);
       delistReasonInput.focus();
@@ -719,6 +751,7 @@
       if (!selectedItem) return;
       const reason = delistReasonInput.value.trim();
       if (!reason) return;
+      const sendEmail = !delistSendEmail || delistSendEmail.checked;
 
       delistConfirmBtn.disabled = true;
       delistConfirmBtn.textContent = "DELISTING...";
@@ -728,7 +761,7 @@
         const res = await fetch("/api/admin/delist", {
           method: "POST",
           headers: buildAuthHeaders({ "Content-Type": "application/json" }),
-          body: JSON.stringify({ id: selectedItem.id, reason }),
+          body: JSON.stringify({ id: selectedItem.id, reason, sendEmail }),
         });
         const data = await res.json().catch(() => ({}));
         if (res.status === 401) {
@@ -748,7 +781,7 @@
         showStatus(err.message, "error");
       } finally {
         delistConfirmBtn.disabled = false;
-        delistConfirmBtn.textContent = "CONFIRM DELIST & EMAIL";
+        syncDelistBtnLabel();
       }
     });
   }

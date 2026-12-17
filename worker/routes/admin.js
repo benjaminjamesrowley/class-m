@@ -455,25 +455,41 @@ export async function handleAdminPublish(request, env, ctx) {
     await purgeTask;
   }
 
-  // Email notification (gracefully skipped until Cloudflare Email Service is wired up)
+  // Email notification (skip automatically when saving edits to an already-published story)
+  const wasAlreadyPublished = existing.status === "published";
+  const shouldSendEmail =
+    body.sendEmail !== undefined ? Boolean(body.sendEmail) : !wasAlreadyPublished;
+
   let emailResult = null;
-  try {
-    emailResult = await sendAuthorLiveEmail(env, {
-      to: existing.email,
-      authorName,
-      title,
-      storyUrl: liveStoryUrl,
-      rejectedBy,
-    });
-  } catch (err) {
-    console.error(
-      JSON.stringify({
-        event: "publish_email_failed",
-        submissionId: id,
-        error: err instanceof Error ? err.message : String(err),
-      })
-    );
-    emailResult = { error: err instanceof Error ? err.message : String(err) };
+  if (!shouldSendEmail) {
+    emailResult = {
+      skipped: true,
+      reason: wasAlreadyPublished
+        ? "Live story updated (publish email already sent)"
+        : "Email skipped by editor",
+    };
+  } else {
+    try {
+      emailResult = await sendAuthorLiveEmail(env, {
+        to: existing.email,
+        authorName,
+        title,
+        storyUrl: liveStoryUrl,
+        authorConstellationUrl: `${siteUrl}/constellation/author/${authorId}/`,
+        rejectedBy,
+        genres,
+        siteUrl,
+      });
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          event: "publish_email_failed",
+          submissionId: id,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+      emailResult = { sent: false, error: err instanceof Error ? err.message : String(err) };
+    }
   }
 
   console.log(
@@ -482,12 +498,14 @@ export async function handleAdminPublish(request, env, ctx) {
       submissionId: id,
       slug,
       storyUrl: liveStoryUrl,
+      wasAlreadyPublished,
       approvedPublicationsCount: approveSuggested.length,
     })
   );
 
   return jsonResponse({
     published: true,
+    updatedExisting: wasAlreadyPublished,
     storyUrl: liveStoryUrl,
     approvedPublicationsCount: approveSuggested.length,
     emailResult,
@@ -522,23 +540,31 @@ export async function handleAdminDecline(request, env) {
     .bind(reason, id)
     .run();
 
+  const shouldSendEmail = body.sendEmail !== false;
+  const siteUrl = (env.SITE_URL || new URL(request.url).origin).replace(/\/+$/, "");
+
   let emailResult = null;
-  try {
-    emailResult = await sendAuthorDeclinedEmail(env, {
-      to: existing.email,
-      authorName: existing.author_name,
-      title: existing.title,
-      reason,
-    });
-  } catch (err) {
-    console.error(
-      JSON.stringify({
-        event: "decline_email_failed",
-        submissionId: id,
-        error: err instanceof Error ? err.message : String(err),
-      })
-    );
-    emailResult = { error: err instanceof Error ? err.message : String(err) };
+  if (!shouldSendEmail) {
+    emailResult = { skipped: true, reason: "Email skipped by editor" };
+  } else {
+    try {
+      emailResult = await sendAuthorDeclinedEmail(env, {
+        to: existing.email,
+        authorName: existing.author_name,
+        title: existing.title,
+        reason,
+        siteUrl,
+      });
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          event: "decline_email_failed",
+          submissionId: id,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+      emailResult = { sent: false, error: err instanceof Error ? err.message : String(err) };
+    }
   }
 
   console.log(JSON.stringify({ event: "submission_declined", submissionId: id }));
@@ -584,23 +610,31 @@ export async function handleAdminDelist(request, env, ctx) {
     await purgeTask;
   }
 
+  const shouldSendEmail = body.sendEmail !== false;
+  const siteUrl = (env.SITE_URL || url.origin).replace(/\/+$/, "");
+
   let emailResult = null;
-  try {
-    emailResult = await sendAuthorDelistedEmail(env, {
-      to: existing.email,
-      authorName: existing.author_name,
-      title: existing.title,
-      reason,
-    });
-  } catch (err) {
-    console.error(
-      JSON.stringify({
-        event: "delist_email_failed",
-        submissionId: id,
-        error: err instanceof Error ? err.message : String(err),
-      })
-    );
-    emailResult = { error: err instanceof Error ? err.message : String(err) };
+  if (!shouldSendEmail) {
+    emailResult = { skipped: true, reason: "Email skipped by editor" };
+  } else {
+    try {
+      emailResult = await sendAuthorDelistedEmail(env, {
+        to: existing.email,
+        authorName: existing.author_name,
+        title: existing.title,
+        reason,
+        siteUrl,
+      });
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          event: "delist_email_failed",
+          submissionId: id,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+      emailResult = { sent: false, error: err instanceof Error ? err.message : String(err) };
+    }
   }
 
   console.log(JSON.stringify({ event: "submission_delisted", submissionId: id, slug }));

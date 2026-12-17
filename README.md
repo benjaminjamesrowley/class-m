@@ -55,7 +55,14 @@ Built with **Eleventy 3** (static UI shell) + vanilla JS/CSS + **Cloudflare Work
    - `STRIPE_WEBHOOK_SECRET` (point Stripe webhook to `https://<your-worker-url>/api/stripe-webhook` for `checkout.session.completed`)
    - `ADMIN_SECRET` (passphrase for `/admin/`)
    - `PROMO_CODES` (optional comma-separated list of free submission / testing codes, e.g. `FOUNDING,TESTFREE`)
-4. Lock down `/admin` and `/api/admin/*` in **Cloudflare Zero Trust → Access → Applications** with your email address (optional complement to `ADMIN_SECRET`).
+4. Onboard your domain for **Cloudflare Email Sending** (required for automated author emails):
+   ```bash
+   npx wrangler email sending enable class-m-lit.com
+   npx wrangler email sending dns get class-m-lit.com
+   ```
+   - Configure `EMAIL_FROM` / `EMAIL_FROM_NAME` in `wrangler.jsonc` (and optional `EMAIL_REPLY_TO` once your editorial inbox is ready).
+   - Note: Sending to external author addresses requires the **Cloudflare Workers Paid** plan; on the Free plan, Cloudflare only delivers to verified destination addresses in your account.
+5. Lock down `/admin` and `/api/admin/*` in **Cloudflare Zero Trust → Access → Applications** with your email address (optional complement to `ADMIN_SECRET`).
 
 ## Customization Notes
 

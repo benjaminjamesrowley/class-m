@@ -1,4 +1,5 @@
 import { countWords, jsonResponse, slugify } from "../lib/utils.js";
+import { sendSubmissionConfirmationEmail } from "../lib/email.js";
 
 function parsePromoCodes(raw) {
   return new Set(
@@ -129,6 +130,30 @@ export async function handleCreateCheckout(request, env) {
       )
       .run();
 
+    let emailResult = null;
+    try {
+      emailResult = await sendSubmissionConfirmationEmail(env, {
+        to: email,
+        authorName,
+        title,
+        submissionId,
+        wordCount,
+        genres,
+        rejectedBy,
+        promoCode: appliedPromoCode,
+        siteUrl,
+      });
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          event: "promo_confirmation_email_failed",
+          submissionId,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+      emailResult = { sent: false, error: err instanceof Error ? err.message : String(err) };
+    }
+
     console.log(
       JSON.stringify({
         event: "submission_created_promo",
@@ -142,6 +167,7 @@ export async function handleCreateCheckout(request, env) {
       freeSubmission: true,
       redirectUrl: `${siteUrl}/submit/?status=success&promo=1`,
       submissionId,
+      emailResult,
     });
   }
 

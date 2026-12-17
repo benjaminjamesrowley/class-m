@@ -7,6 +7,9 @@ STRIPE_WEBHOOK_SECRET=whsec_...
 # Optional override; omit to auto-detect from the incoming request origin (localhost, *.workers.dev, or custom domain)
 # SITE_URL=http://localhost:8787
 
+# Optional Reply-To email address once your editorial inbox (e.g. iCloud+) is configured
+# EMAIL_REPLY_TO=editor@class-m-lit.com
+
 # Comma-separated server-side promo codes for free submissions & admin testing
 PROMO_CODES=TESTFREE,FOUNDING
 
