@@ -4,6 +4,7 @@
 const DEFAULT_SITE_URL = "https://class-m-lit.com";
 const DEFAULT_FROM_EMAIL = "noreply@class-m-lit.com";
 const DEFAULT_FROM_NAME = "CLASS-M";
+const DEFAULT_CONTACT_EMAIL = "admin@class-m-lit.com";
 
 const FONT_HUD =
   "'Space Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Courier New', monospace";
@@ -39,6 +40,11 @@ function sanitizeHref(rawUrl, fallback = DEFAULT_SITE_URL) {
     return candidate;
   }
   return fallback;
+}
+
+function renderMailtoLink(emailAddress) {
+  const safeEmail = escapeHtml(emailAddress);
+  return `<a href="mailto:${safeEmail}" style="color:${COLORS.dwarfAmber};text-decoration:underline;">${safeEmail}</a>`;
 }
 
 function normalizeSiteUrl(siteUrl, env) {
@@ -237,20 +243,21 @@ export function buildSubmissionConfirmationEmail({
       Dear ${escapeHtml(name)},
     </p>
     <p style="margin:0 0 16px 0;font-family:${FONT_READING};font-size:16px;line-height:1.72;color:${COLORS.inkProse};">
-      Thank you for launching <strong style="color:${COLORS.inkPrimary};">&ldquo;${escapeHtml(storyTitle)}&rdquo;</strong> toward the CLASS-M starfield. Your transmission has landed safely in our editorial queue.
+      Thank you for submitting <strong style="color:${COLORS.inkPrimary};">&ldquo;${escapeHtml(storyTitle)}&rdquo;</strong> to CLASS-M. Your story has landed safely in our editorial queue.
     </p>
     ${renderMetadataRows(metaRows)}
     <p style="margin:0 0 16px 0;font-family:${FONT_READING};font-size:16px;line-height:1.72;color:${COLORS.inkProse};">
-      We do a quick editorial check on every submission before placing its star in the sky. As soon as your story is published—or if there is any issue—we will send you another email with your direct link.
+      Because we manually check every submission, it may take up to two weeks before your story is visible on our site. We will send you another email once it's live, or if there are any issues to sort out first.
     </p>
     <p style="margin:0;font-family:${FONT_READING};font-size:15px;line-height:1.68;color:${COLORS.inkMuted};font-style:italic;">
-      As always, you retain full copyright to your work; CLASS-M asks only for non-exclusive archival rights and will delist a story anytime on request.
+      By submitting this story, you granted CLASS-M indefinite archival and publishing rights to your work. You retain full ownership and copyright.
+      If you ever publish your story elsewhere, please credit CLASS-M. You can ask us to delist your story at any time by emailing ${renderMailtoLink(DEFAULT_CONTACT_EMAIL)}.
     </p>
     ${renderActionButton("EXPLORE THE STARFIELD →", safeSiteUrl)}`;
 
   const html = renderEmailShell({
     preheader,
-    eyebrow: "TRANSMISSION RECEIVED // QUEUED FOR REVIEW",
+    eyebrow: "SUBMISSION RECEIVED // QUEUED FOR REVIEW",
     heading: "Your Story Is in the Queue",
     bodyHtml,
     siteUrl: safeSiteUrl,
@@ -258,12 +265,12 @@ export function buildSubmissionConfirmationEmail({
   });
 
   const textLines = [
-    "CLASS-M — TRANSMISSION RECEIVED",
-    "================================",
+    "CLASS-M — SUBMISSION RECEIVED",
+    "=============================",
     "",
     `Dear ${name},`,
     "",
-    `Thank you for submitting "${storyTitle}" to CLASS-M. Your story has been logged and is now in our editorial queue.`,
+    `Thank you for submitting "${storyTitle}" to CLASS-M. Your story has landed safely in our editorial queue.`,
     "",
     `Story: ${storyTitle}`,
     `Status: ${feeLine} — Queued for editorial review`,
@@ -272,8 +279,9 @@ export function buildSubmissionConfirmationEmail({
     rejectionSummary ? `Rejected By: ${rejectionSummary}` : null,
     refCode ? `Reference: ${refCode}` : null,
     "",
-    "After a quick editorial check, we'll email you again with the direct link to your star.",
-    "You retain full copyright to your work and may request removal at any time.",
+    "Because we manually check every submission, it may take up to two weeks before your story is visible on our site. We will send you another email once it's live, or if there are any issues to sort out first.",
+    "",
+    `By submitting this story, you granted CLASS-M indefinite archival and publishing rights to your work. You retain full ownership and copyright. If you ever publish your story elsewhere, please credit CLASS-M. You can ask us to delist your story at any time by emailing ${DEFAULT_CONTACT_EMAIL}.`,
     "",
     `Explore the starfield: ${safeSiteUrl}`,
     replyTo ? `Questions? Reply to ${replyTo}` : null,
@@ -307,13 +315,11 @@ export function buildAuthorLiveEmail({
       : null,
   ];
 
-  const subject = `Your star is live: "${storyTitle}" — CLASS-M`;
+  const subject = `Your story is live: "${storyTitle}" — CLASS-M`;
   const preheader = `"${storyTitle}" is now shining in the CLASS-M 3D starfield.`;
 
-  const authorLinkHtml = safeAuthorUrl
-    ? `<p style="margin:14px 0 0 0;font-family:${FONT_HUD};font-size:11px;line-height:1.6;color:${COLORS.inkMuted};">
-        Author constellation: <a href="${escapeHtml(safeAuthorUrl)}" target="_blank" style="color:${COLORS.dwarfAmber};text-decoration:underline;">${escapeHtml(safeAuthorUrl)}</a>
-      </p>`
+  const authorConstellationHtml = safeAuthorUrl
+    ? ` If you have published multiple stories with us, you can share your author constellation, too: <a href="${escapeHtml(safeAuthorUrl)}" target="_blank" style="color:${COLORS.dwarfAmber};text-decoration:underline;word-break:break-word;overflow-wrap:anywhere;">${escapeHtml(safeAuthorUrl)}</a>.`
     : "";
 
   const bodyHtml = `
@@ -321,40 +327,41 @@ export function buildAuthorLiveEmail({
       Dear ${escapeHtml(name)},
     </p>
     <p style="margin:0 0 16px 0;font-family:${FONT_READING};font-size:16px;line-height:1.72;color:${COLORS.inkProse};">
-      <strong style="color:${COLORS.inkPrimary};">&ldquo;${escapeHtml(storyTitle)}&rdquo;</strong> is now live in the <strong style="color:${COLORS.inkPrimary};">CLASS-M</strong> starfield. Every rejection it survived now illuminates a constellation connecting it to fellow red dwarfs in the sky.
+      <strong style="color:${COLORS.inkPrimary};">&ldquo;${escapeHtml(storyTitle)}&rdquo;</strong> has been successfully published to CLASS-M. Thank you for persisting in your efforts to give this story a loving home.
     </p>
     ${renderMetadataRows(metaRows)}
     ${renderActionButton("VIEW YOUR STAR ✦", safeStoryUrl)}
-    ${authorLinkHtml}
     <p style="margin:22px 0 0 0;font-family:${FONT_READING};font-size:15px;line-height:1.68;color:${COLORS.inkMuted};font-style:italic;">
-      Feel free to share your direct story link anywhere. Remember, you retain full ownership of your work and can request removal at any time.
+      You can use your direct link to share your story with your friends, family or social media followers.${authorConstellationHtml}
     </p>`;
 
   const html = renderEmailShell({
     preheader,
-    eyebrow: "STAR IGNITED // NOW LIVE",
-    heading: "Your Story Is in the Sky",
+    eyebrow: "SUBMISSION ACCEPTED // NOW LIVE",
+    heading: "Your Story Has Been Published",
     bodyHtml,
     siteUrl: safeSiteUrl,
     replyTo,
   });
 
   const textLines = [
-    "CLASS-M — STAR IGNITED",
-    "======================",
+    "CLASS-M — SUBMISSION ACCEPTED",
+    "=============================",
     "",
     `Dear ${name},`,
     "",
-    `"${storyTitle}" is now live in the CLASS-M starfield!`,
+    `"${storyTitle}" has been successfully published to CLASS-M. Thank you for persisting in your efforts to give this story a loving home.`,
     "",
     `View your star: ${safeStoryUrl}`,
-    safeAuthorUrl ? `Your author constellation: ${safeAuthorUrl}` : null,
     Array.isArray(genres) && genres.length ? `Genres: ${genres.join(", ")}` : null,
     Array.isArray(rejectedBy) && rejectedBy.length
-      ? `Rejection constellations: ${rejectedBy.join(", ")}`
+      ? `Constellations: Rejected by ${rejectedBy.join(", ")}`
       : null,
     "",
-    "Feel free to share your link anywhere. You retain full copyright to your work and may request removal at any time.",
+    "You can use your direct link to share your story with your friends, family or social media followers.",
+    safeAuthorUrl
+      ? `If you have published multiple stories with us, you can share your author constellation, too: ${safeAuthorUrl}`
+      : null,
     "",
     `CLASS-M: ${safeSiteUrl}`,
     replyTo ? `Questions? Reply to ${replyTo}` : null,
@@ -386,8 +393,11 @@ export function buildAuthorDeclinedEmail({
       Thank you for sending <strong style="color:${COLORS.inkPrimary};">&ldquo;${escapeHtml(storyTitle)}&rdquo;</strong> to CLASS-M. After reviewing your submission, we are unable to add it to the starfield at this time.
     </p>
     ${renderCalloutBox("EDITORIAL NOTE", cleanReason)}
-    <p style="margin:0;font-family:${FONT_READING};font-size:15px;line-height:1.68;color:${COLORS.inkMuted};">
-      All rights to your work remain entirely yours. We appreciate your interest in CLASS-M.
+    <p style="margin:0 0 16px 0;font-family:${FONT_READING};font-size:16px;line-height:1.72;color:${COLORS.inkProse};">
+      If you believe this decision to have been made in error, feel free to reach out to ${renderMailtoLink(DEFAULT_CONTACT_EMAIL)}.
+    </p>
+    <p style="margin:0;font-family:${FONT_READING};font-size:16px;line-height:1.72;color:${COLORS.inkProse};">
+      Thank you for your interest in CLASS-M.
     </p>`;
 
   const html = renderEmailShell({
@@ -410,7 +420,9 @@ export function buildAuthorDeclinedEmail({
     cleanReason ? "Editorial note:" : null,
     cleanReason || null,
     cleanReason ? "" : null,
-    "All rights to your work remain entirely yours. Thank you for your interest in CLASS-M.",
+    `If you believe this decision to have been made in error, feel free to reach out to ${DEFAULT_CONTACT_EMAIL}.`,
+    "",
+    "Thank you for your interest in CLASS-M.",
     "",
     `CLASS-M: ${safeSiteUrl}`,
     replyTo ? `Questions? Reply to ${replyTo}` : null,
@@ -432,20 +444,20 @@ export function buildAuthorDelistedEmail({
   const cleanReason = String(reason || "").trim();
 
   const subject = `Story delisted: "${storyTitle}" — CLASS-M`;
-  const preheader = `"${storyTitle}" has been removed from the CLASS-M starfield.`;
+  const preheader = `"${storyTitle}" has been removed from CLASS-M.`;
 
   const bodyHtml = `
     <p style="margin:0 0 16px 0;font-family:${FONT_READING};font-size:16px;line-height:1.72;color:${COLORS.inkProse};">
       Dear ${escapeHtml(name)},
     </p>
     <p style="margin:0 0 16px 0;font-family:${FONT_READING};font-size:16px;line-height:1.72;color:${COLORS.inkProse};">
-      This is to confirm that <strong style="color:${COLORS.inkPrimary};">&ldquo;${escapeHtml(storyTitle)}&rdquo;</strong> has been deactivated and removed from the CLASS-M starfield.
+      Please note that <strong style="color:${COLORS.inkPrimary};">&ldquo;${escapeHtml(storyTitle)}&rdquo;</strong> has been deactivated and removed from CLASS-M.
     </p>
-    ${renderCalloutBox("DELISTING NOTE (PRIVATE)", cleanReason)}
-    <p style="margin:0;font-family:${FONT_READING};font-size:15px;line-height:1.68;color:${COLORS.inkMuted};">
-      Its previous URL now displays a neutral notice stating only that the story has been delisted—this note is never shown publicly—with a link back to the main constellation.
+    ${renderCalloutBox("EDITORIAL NOTE", cleanReason)}
+    <p style="margin:0;font-family:${FONT_READING};font-size:16px;line-height:1.72;color:${COLORS.inkProse};">
+      The story's URL is still active, but now leads to a notice explaining that the story can no longer be accessed.
     </p>
-    ${renderActionButton("RETURN TO THE STARFIELD →", safeSiteUrl)}`;
+    ${renderActionButton("EXPLORE OUR OTHER STORIES →", safeSiteUrl)}`;
 
   const html = renderEmailShell({
     preheader,
@@ -462,14 +474,14 @@ export function buildAuthorDelistedEmail({
     "",
     `Dear ${name},`,
     "",
-    `This is to confirm that "${storyTitle}" has been deactivated and removed from the CLASS-M starfield.`,
+    `Please note that "${storyTitle}" has been deactivated and removed from CLASS-M.`,
     "",
-    cleanReason ? "Delisting note (private — never shown publicly):" : null,
+    cleanReason ? "Editorial note:" : null,
     cleanReason || null,
     cleanReason ? "" : null,
-    "Its previous URL now displays a neutral notice stating only that the story has been delisted, with a link back to the main starfield.",
+    "The story's URL is still active, but now leads to a notice explaining that the story can no longer be accessed.",
     "",
-    `CLASS-M: ${safeSiteUrl}`,
+    `Explore our other stories: ${safeSiteUrl}`,
     replyTo ? `Questions? Reply to ${replyTo}` : null,
   ].filter((line) => line !== null);
 
