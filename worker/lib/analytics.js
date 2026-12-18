@@ -1,9 +1,9 @@
-// Cloudflare GraphQL Analytics API client for Website Traffic & D1 Usage.
+// Cloudflare GraphQL Analytics API client for Human Website Traffic (Web Analytics / RUM) & D1 Usage.
 // Uses a single read-only API token (`CF_ANALYTICS_TOKEN`) with:
 //   - Account -> Account Analytics: Read
-//   - Zone -> Analytics: Read
 
 const CLOUDFLARE_GRAPHQL_URL = "https://api.cloudflare.com/client/v4/graphql";
+const DEFAULT_SITE_HOST = "class-m-lit.com";
 
 export const D1_FREE_LIMITS = {
   rowsReadPerDay: 5_000_000,
@@ -27,6 +27,20 @@ function clampDateRangeToRetention(fromDateStr, toDateStr, maxDays = 30) {
   if (start > end) start = end;
 
   return { start, end, todayStr, clamped: Boolean(fromDateStr && fromDateStr < earliestStr) };
+}
+
+function resolveSiteHost(env) {
+  if (env && env.SITE_HOST) {
+    return String(env.SITE_HOST).trim().toLowerCase();
+  }
+  if (env && env.SITE_URL) {
+    try {
+      return new URL(env.SITE_URL).hostname.toLowerCase();
+    } catch {
+      // Fall back to default host
+    }
+  }
+  return DEFAULT_SITE_HOST;
 }
 
 let regionDisplayNames = null;
@@ -82,7 +96,6 @@ async function fetchD1Usage(token, accountId, databaseId, { fromDate, toDate }) 
   }
 
   const range = clampDateRangeToRetention(fromDate, toDate, 30);
-  // Ensure today's date is always included in the query range so daily quota meters stay live
   const queryStart = range.start <= range.todayStr ? range.start : range.todayStr;
   const queryEnd = range.end >= range.todayStr ? range.end : range.todayStr;
 
@@ -191,70 +204,97 @@ async function fetchD1Usage(token, accountId, databaseId, { fromDate, toDate }) 
   }
 }
 
-async function fetchZoneTraffic(token, zoneId, { fromDate, toDate }) {
-  if (!zoneId) {
+function buildFilledDailyPoints(startStr, endStr, byDateMap) {
+  const points = [];
+  const cursor = new Date(`${startStr}T00:00:00Z`);
+  const endDate = new Date(`${endStr}T00:00:00Z`);
+  while (cursor <= endDate) {
+    const key = formatUtcDate(cursor);
+    const entry = byDateMap.get(key) || { visits: 0, pageViews: 0 };
+    points.push({
+      date: key,
+      visits: entry.visits,
+      pageViews: entry.pageViews,
+    });
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return points;
+}
+
+async function fetchHumanWebAnalytics(token, accountId, siteHost, { fromDate, toDate }) {
+  if (!accountId) {
     return {
       configured: false,
-      reason: "Set CF_ZONE_ID (your class-m-lit.com Zone ID) to enable website traffic insights.",
+      reason: "Missing CF_ACCOUNT_ID variable.",
     };
   }
 
   const range = clampDateRangeToRetention(fromDate, toDate, 30);
+  const startIso = `${range.start}T00:00:00Z`;
+  const endIso = `${range.end}T23:59:59Z`;
 
-  // 1. Daily totals + country breakdown for selected range (up to 30 days)
-  const dailyQuery = `
-    query ZoneDailyTraffic($zoneTag: String!, $start: Date!, $end: Date!) {
+  // Query Cloudflare Web Analytics (RUM) filtered to real browsers (JS beacon executed),
+  // non-bots (bot: 0), our site host, and excluding /admin* visits.
+  const query = `
+    query HumanWebAnalytics($accountTag: String!, $start: Time!, $end: Time!, $host: String!) {
       viewer {
-        zones(filter: { zoneTag: $zoneTag }) {
-          httpRequests1dGroups(
-            limit: 40
-            filter: { date_geq: $start, date_leq: $end }
-            orderBy: [date_ASC]
-          ) {
-            dimensions {
-              date
+        accounts(filter: { accountTag: $accountTag }) {
+          byHour: rumPageloadEventsAdaptiveGroups(
+            limit: 1000
+            filter: {
+              datetime_geq: $start
+              datetime_leq: $end
+              requestHost: $host
+              bot: 0
+              requestPath_notlike: "/admin%"
             }
-            uniq {
-              uniques
-            }
-            sum {
-              requests
-              pageViews
-              countryMap {
-                clientCountryName
-                requests
-              }
-            }
-          }
-        }
-      }
-    }
-  `;
-
-  // 2. Hourly distribution over the last 72 hours (stays safely within Free-plan rollup window)
-  const now = new Date();
-  const hourlyEnd = now.toISOString();
-  const hourlyStartDate = new Date(now.getTime() - 72 * 60 * 60 * 1000);
-  const hourlyStart = hourlyStartDate.toISOString();
-
-  const hourlyQuery = `
-    query ZoneHourlyTraffic($zoneTag: String!, $start: Time!, $end: Time!) {
-      viewer {
-        zones(filter: { zoneTag: $zoneTag }) {
-          httpRequests1hGroups(
-            limit: 100
-            filter: { datetime_geq: $start, datetime_leq: $end }
             orderBy: [datetimeHour_ASC]
           ) {
+            count
+            sum {
+              visits
+            }
             dimensions {
+              date
               datetimeHour
             }
-            uniq {
-              uniques
+          }
+          byCountry: rumPageloadEventsAdaptiveGroups(
+            limit: 100
+            filter: {
+              datetime_geq: $start
+              datetime_leq: $end
+              requestHost: $host
+              bot: 0
+              requestPath_notlike: "/admin%"
             }
+            orderBy: [count_DESC]
+          ) {
+            count
             sum {
-              requests
-              pageViews
+              visits
+            }
+            dimensions {
+              countryName
+            }
+          }
+          byPath: rumPageloadEventsAdaptiveGroups(
+            limit: 20
+            filter: {
+              datetime_geq: $start
+              datetime_leq: $end
+              requestHost: $host
+              bot: 0
+              requestPath_notlike: "/admin%"
+            }
+            orderBy: [count_DESC]
+          ) {
+            count
+            sum {
+              visits
+            }
+            dimensions {
+              requestPath
             }
           }
         }
@@ -263,107 +303,112 @@ async function fetchZoneTraffic(token, zoneId, { fromDate, toDate }) {
   `;
 
   try {
-    const [dailyData, hourlyResult] = await Promise.all([
-      runGraphQL(token, dailyQuery, {
-        zoneTag: zoneId,
-        start: range.start,
-        end: range.end,
-      }),
-      runGraphQL(token, hourlyQuery, {
-        zoneTag: zoneId,
-        start: hourlyStart,
-        end: hourlyEnd,
-      }).catch((err) => ({ _error: err instanceof Error ? err.message : String(err) })),
-    ]);
+    const data = await runGraphQL(token, query, {
+      accountTag: accountId,
+      start: startIso,
+      end: endIso,
+      host: siteHost,
+    });
 
-    const dailyZones = (dailyData && dailyData.viewer && dailyData.viewer.zones) || [];
-    const dailyGroups = (dailyZones[0] && dailyZones[0].httpRequests1dGroups) || [];
+    const accounts = (data && data.viewer && data.viewer.accounts) || [];
+    const accountData = accounts[0] || {};
+    const hourGroups = accountData.byHour || [];
+    const countryGroups = accountData.byCountry || [];
+    const pathGroups = accountData.byPath || [];
 
-    let totalUniques = 0;
+    let totalVisits = 0;
     let totalPageViews = 0;
-    let totalRequests = 0;
-    const countryTotals = new Map();
-    const dailyPoints = [];
-
-    for (const group of dailyGroups) {
-      const date = group.dimensions && group.dimensions.date;
-      const uniques = Number(group.uniq && group.uniq.uniques) || 0;
-      const requests = Number(group.sum && group.sum.requests) || 0;
-      const pageViews = Number(group.sum && group.sum.pageViews) || 0;
-
-      totalUniques += uniques;
-      totalPageViews += pageViews;
-      totalRequests += requests;
-
-      if (date) {
-        dailyPoints.push({ date, uniques, pageViews, requests });
-      }
-
-      const countries = (group.sum && group.sum.countryMap) || [];
-      for (const c of countries) {
-        const code = String(c.clientCountryName || "").trim().toUpperCase();
-        const count = Number(c.requests) || 0;
-        if (!code || count <= 0) continue;
-        countryTotals.set(code, (countryTotals.get(code) || 0) + count);
-      }
-    }
-
-    const topCountries = Array.from(countryTotals.entries())
-      .map(([code, requests]) => ({
-        code,
-        label: countryCodeToLabel(code),
-        requests,
-      }))
-      .sort((a, b) => b.requests - a.requests)
-      .slice(0, 12);
-
-    // Aggregate last 72h by UTC hour of day (0..23)
+    const byDateMap = new Map();
     const byHourUtc = Array.from({ length: 24 }, (_, hour) => ({
       hour,
       label: `${String(hour).padStart(2, "0")}:00`,
-      uniques: 0,
+      visits: 0,
       pageViews: 0,
-      requests: 0,
     }));
 
-    let hourlyError = null;
-    if (hourlyResult && hourlyResult._error) {
-      hourlyError = hourlyResult._error;
-    } else {
-      const hourlyZones = (hourlyResult && hourlyResult.viewer && hourlyResult.viewer.zones) || [];
-      const hourlyGroups = (hourlyZones[0] && hourlyZones[0].httpRequests1hGroups) || [];
-      for (const group of hourlyGroups) {
-        const iso = group.dimensions && group.dimensions.datetimeHour;
-        const d = iso ? new Date(iso) : null;
-        if (!d || Number.isNaN(d.getTime())) continue;
-        const hr = d.getUTCHours();
-        byHourUtc[hr].uniques += Number(group.uniq && group.uniq.uniques) || 0;
-        byHourUtc[hr].pageViews += Number(group.sum && group.sum.pageViews) || 0;
-        byHourUtc[hr].requests += Number(group.sum && group.sum.requests) || 0;
+    for (const group of hourGroups) {
+      const visits = Number(group.sum && group.sum.visits) || 0;
+      const pageViews = Number(group.count) || 0;
+      const dateStr = group.dimensions && group.dimensions.date;
+      const hourIso = group.dimensions && group.dimensions.datetimeHour;
+
+      totalVisits += visits;
+      totalPageViews += pageViews;
+
+      if (dateStr) {
+        const current = byDateMap.get(dateStr) || { visits: 0, pageViews: 0 };
+        current.visits += visits;
+        current.pageViews += pageViews;
+        byDateMap.set(dateStr, current);
+      }
+
+      if (hourIso) {
+        const d = new Date(hourIso);
+        if (!Number.isNaN(d.getTime())) {
+          const hr = d.getUTCHours();
+          byHourUtc[hr].visits += visits;
+          byHourUtc[hr].pageViews += pageViews;
+        }
       }
     }
 
+    const dailyPoints = buildFilledDailyPoints(range.start, range.end, byDateMap);
+
+    const countryMap = new Map();
+    for (const group of countryGroups) {
+      const code = String((group.dimensions && group.dimensions.countryName) || "").trim().toUpperCase();
+      const visits = Number(group.sum && group.sum.visits) || 0;
+      const pageViews = Number(group.count) || 0;
+      if (!code || (visits === 0 && pageViews === 0)) continue;
+      const existing = countryMap.get(code) || { visits: 0, pageViews: 0 };
+      existing.visits += visits;
+      existing.pageViews += pageViews;
+      countryMap.set(code, existing);
+    }
+
+    const topCountries = Array.from(countryMap.entries())
+      .map(([code, stats]) => ({
+        code,
+        label: countryCodeToLabel(code),
+        visits: stats.visits,
+        pageViews: stats.pageViews,
+      }))
+      .sort((a, b) => b.visits - a.visits || b.pageViews - a.pageViews)
+      .slice(0, 12);
+
+    const topPages = pathGroups
+      .map((group) => ({
+        path: String((group.dimensions && group.dimensions.requestPath) || "/"),
+        visits: Number(group.sum && group.sum.visits) || 0,
+        pageViews: Number(group.count) || 0,
+      }))
+      .filter((p) => !p.path.startsWith("/admin"))
+      .sort((a, b) => b.pageViews - a.pageViews || b.visits - a.visits)
+      .slice(0, 10);
+
     return {
       configured: true,
+      source: "web_analytics_rum",
+      host: siteHost,
       range: {
         from: range.start,
         to: range.end,
         clamped: range.clamped,
       },
       totals: {
-        uniques: totalUniques,
+        visits: totalVisits,
         pageViews: totalPageViews,
-        requests: totalRequests,
+        countriesCount: countryMap.size,
       },
       dailyPoints,
       byHourUtc,
-      hourlyWindowHours: 72,
-      hourlyError,
       topCountries,
+      topPages,
     };
   } catch (err) {
     return {
       configured: true,
+      source: "web_analytics_rum",
       error: err instanceof Error ? err.message : String(err),
     };
   }
@@ -372,15 +417,15 @@ async function fetchZoneTraffic(token, zoneId, { fromDate, toDate }) {
 export async function fetchCloudflareInsights(env, { fromDate, toDate } = {}) {
   const token = String((env && env.CF_ANALYTICS_TOKEN) || "").trim();
   const accountId = String((env && env.CF_ACCOUNT_ID) || "").trim();
-  const zoneId = String((env && env.CF_ZONE_ID) || "").trim();
   const databaseId = String((env && env.D1_DATABASE_ID) || "").trim();
+  const siteHost = resolveSiteHost(env);
 
   if (!token) {
     return {
       traffic: {
         configured: false,
         reason:
-          "Add a read-only CF_ANALYTICS_TOKEN secret (Zone Analytics: Read + Account Analytics: Read) and CF_ZONE_ID to display live website traffic.",
+          "Add a read-only CF_ANALYTICS_TOKEN secret (Account Analytics: Read) to display human website traffic from Cloudflare Web Analytics.",
       },
       d1Usage: {
         configured: false,
@@ -392,7 +437,7 @@ export async function fetchCloudflareInsights(env, { fromDate, toDate } = {}) {
   }
 
   const [traffic, d1Usage] = await Promise.all([
-    fetchZoneTraffic(token, zoneId, { fromDate, toDate }),
+    fetchHumanWebAnalytics(token, accountId, siteHost, { fromDate, toDate }),
     fetchD1Usage(token, accountId, databaseId, { fromDate, toDate }),
   ]);
 

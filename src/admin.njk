@@ -288,11 +288,11 @@ eleventyExcludeFromCollections: true
       <div id="chart-over-time" class="line-chart-wrap"></div>
     </article>
 
-    <!-- Website Traffic (Cloudflare GraphQL Analytics) -->
+    <!-- Website Traffic (Cloudflare Web Analytics — Human Visitors Only) -->
     <div class="insights-section-head">
       <div>
-        <p class="eyebrow" style="margin-bottom: 2px;">CLOUDFLARE ZONE ANALYTICS</p>
-        <h2 class="insights-section-title">Website Traffic</h2>
+        <p class="eyebrow" style="margin-bottom: 2px;">CLOUDFLARE WEB ANALYTICS // BOTS &amp; /ADMIN/ EXCLUDED</p>
+        <h2 class="insights-section-title">Human Website Traffic</h2>
       </div>
       <span class="form-hint" id="traffic-range-note"></span>
     </div>
@@ -302,25 +302,25 @@ eleventyExcludeFromCollections: true
     <div id="traffic-content" hidden>
       <div class="kpi-grid kpi-grid--three">
         <div class="kpi-card">
-          <span class="kpi-label">UNIQUE VISITORS</span>
+          <span class="kpi-label">HUMAN VISITS</span>
           <span class="kpi-value" id="kpi-traffic-uniques">—</span>
-          <span class="kpi-sub">Distinct visitors in period</span>
+          <span class="kpi-sub">Real browser sessions (bots filtered out)</span>
         </div>
         <div class="kpi-card">
           <span class="kpi-label">PAGE VIEWS</span>
           <span class="kpi-value" id="kpi-traffic-pageviews">—</span>
-          <span class="kpi-sub">HTML pages viewed</span>
+          <span class="kpi-sub">Public pages loaded (excludes /admin/)</span>
         </div>
         <div class="kpi-card">
-          <span class="kpi-label">TOTAL REQUESTS</span>
-          <span class="kpi-value" id="kpi-traffic-requests">—</span>
-          <span class="kpi-sub">All HTTP requests (incl. assets/API)</span>
+          <span class="kpi-label">COUNTRIES REACHED</span>
+          <span class="kpi-value" id="kpi-traffic-countries">—</span>
+          <span class="kpi-sub">Distinct countries in period</span>
         </div>
       </div>
 
       <article class="chart-card" style="margin-bottom: 20px;">
         <div class="chart-card-head">
-          <h2 class="chart-card-title">VISITORS &amp; PAGE VIEWS OVER TIME</h2>
+          <h2 class="chart-card-title">HUMAN VISITS &amp; PAGE VIEWS OVER TIME</h2>
           <div class="line-chart-legend">
             <span class="line-chart-legend-item">
               <span class="pie-swatch" style="background: #5eead4;"></span>
@@ -328,7 +328,7 @@ eleventyExcludeFromCollections: true
             </span>
             <span class="line-chart-legend-item">
               <span class="pie-swatch" style="background: #ff9a62;"></span>
-              <span>Unique Visitors</span>
+              <span>Human Visits</span>
             </span>
           </div>
         </div>
@@ -339,7 +339,7 @@ eleventyExcludeFromCollections: true
         <article class="chart-card">
           <div class="chart-card-head">
             <h2 class="chart-card-title">VISITS BY TIME OF DAY (UTC)</h2>
-            <span class="chart-card-stat" id="chart-hourly-stat">Last 72h</span>
+            <span class="chart-card-stat" id="chart-hourly-stat">Selected period</span>
           </div>
           <div id="chart-traffic-hourly" class="line-chart-wrap"></div>
         </article>
@@ -352,6 +352,14 @@ eleventyExcludeFromCollections: true
           <div id="chart-traffic-countries" class="country-bars"></div>
         </article>
       </div>
+
+      <article class="chart-card" style="margin-bottom: 20px;">
+        <div class="chart-card-head">
+          <h2 class="chart-card-title">TOP PAGES VIEWED</h2>
+          <span class="chart-card-stat" id="chart-pages-stat"></span>
+        </div>
+        <div id="chart-traffic-pages" class="country-bars"></div>
+      </article>
     </div>
 
     <!-- Cloudflare D1 Database Usage & Daily Quota -->

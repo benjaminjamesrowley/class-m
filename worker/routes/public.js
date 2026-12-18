@@ -4,8 +4,8 @@ import { escapeHtml, sanitizeHttpUrl } from "../lib/markdown.js";
 import { getActivePublicationNames, getPublicationNotesMap } from "../lib/publications.js";
 import { jsonResponse, parseJsonArray, slugify, storyRowToDetail, storyRowToSummary } from "../lib/utils.js";
 
-const PUBLIC_JSON_CACHE = "public, max-age=60, s-maxage=300";
-const PUBLIC_HTML_CACHE = "public, max-age=60, s-maxage=300";
+const PUBLIC_JSON_CACHE = "public, max-age=0, must-revalidate, s-maxage=60";
+const PUBLIC_HTML_CACHE = "public, max-age=0, must-revalidate, s-maxage=60";
 
 function renderStatusDocument({ title, eyebrow, heading, body, noIndex = false, status = 200 }) {
   const siteName = siteConfig.name || "CLASS-M";
@@ -355,10 +355,6 @@ export async function handleGetStoriesBatch(request, env, ctx) {
     return jsonResponse({ stories: {} }, 200, { "Cache-Control": "public, max-age=60" });
   }
 
-  const cachePath = `/api/stories/batch?slugs=${uniqueSlugs.map(encodeURIComponent).join(",")}`;
-  const cached = await getCachedResponse(url.origin, cachePath);
-  if (cached) return cached;
-
   const placeholders = uniqueSlugs.map(() => "?").join(", ");
   const { results } = await env.DB.prepare(
     `SELECT s.slug, s.title, s.status, s.author_id,
@@ -384,9 +380,8 @@ export async function handleGetStoriesBatch(request, env, ctx) {
   const response = jsonResponse(
     { stories: storiesBySlug },
     200,
-    { "Cache-Control": "public, max-age=60, s-maxage=60" }
+    { "Cache-Control": "public, max-age=0, must-revalidate" }
   );
-  putCachedResponse(url.origin, cachePath, response, ctx);
   return response;
 }
 
@@ -401,7 +396,7 @@ export async function handleGetPublications(request, env, ctx) {
 
   const merged = await getActivePublicationNames(env);
   const response = jsonResponse(merged, 200, {
-    "Cache-Control": "public, max-age=300, s-maxage=600",
+    "Cache-Control": PUBLIC_JSON_CACHE,
   });
   putCachedResponse(url.origin, cachePath, response, ctx);
   return response;
@@ -524,18 +519,23 @@ export async function handleConstellationPage(request, env, ctx, type, rawParam)
   if (env.DB) {
     try {
       if (type === "author") {
-        const author = await env.DB.prepare("SELECT name FROM authors WHERE id = ?")
+        const stats = await env.DB.prepare(
+          `SELECT COUNT(*) AS cnt, MAX(author_name) AS author_name
+           FROM submissions
+           WHERE author_id = ? AND status = 'published'`
+        )
           .bind(param)
           .first();
-        if (author && author.name) {
-          displayName = author.name;
-        } else {
-          const sub = await env.DB.prepare(
-            "SELECT author_name FROM submissions WHERE author_id = ? AND status = 'published' LIMIT 1"
-          )
+        count = Number(stats && stats.cnt) || 0;
+        if (count > 0) {
+          const author = await env.DB.prepare("SELECT name FROM authors WHERE id = ?")
             .bind(param)
             .first();
-          if (sub && sub.author_name) displayName = sub.author_name;
+          if (author && author.name) {
+            displayName = author.name;
+          } else if (stats && stats.author_name) {
+            displayName = stats.author_name;
+          }
         }
       } else {
         const col = type === "genre" ? "genres_json" : "rejected_by_json";
@@ -562,6 +562,17 @@ export async function handleConstellationPage(request, env, ctx, type, rawParam)
           error: err instanceof Error ? err.message : String(err),
         })
       );
+    }
+
+    if (count === 0) {
+      return renderStatusDocument({
+        title: "Constellation Not Found",
+        eyebrow: "SIGNAL LOST // 404",
+        heading: "No Constellation at These Coordinates",
+        body: "There are currently no published stories matching this constellation in the Class-M archive.",
+        noIndex: true,
+        status: 404,
+      });
     }
   }
 

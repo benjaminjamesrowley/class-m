@@ -132,12 +132,14 @@
   const trafficContent = document.getElementById("traffic-content");
   const kpiTrafficUniques = document.getElementById("kpi-traffic-uniques");
   const kpiTrafficPageviews = document.getElementById("kpi-traffic-pageviews");
-  const kpiTrafficRequests = document.getElementById("kpi-traffic-requests");
+  const kpiTrafficCountries = document.getElementById("kpi-traffic-countries");
   const chartTrafficOverTimeEl = document.getElementById("chart-traffic-over-time");
   const chartTrafficHourlyEl = document.getElementById("chart-traffic-hourly");
   const chartHourlyStat = document.getElementById("chart-hourly-stat");
   const chartTrafficCountriesEl = document.getElementById("chart-traffic-countries");
   const chartCountriesStat = document.getElementById("chart-countries-stat");
+  const chartTrafficPagesEl = document.getElementById("chart-traffic-pages");
+  const chartPagesStat = document.getElementById("chart-pages-stat");
 
   const d1SetupNotice = document.getElementById("d1-setup-notice");
   const d1Content = document.getElementById("d1-content");
@@ -1416,7 +1418,7 @@
     const plotW = width - pad.left - pad.right;
     const plotH = height - pad.top - pad.bottom;
 
-    const maxVal = Math.max(1, ...dailyPoints.map((p) => Math.max(p.pageViews || 0, p.uniques || 0)));
+    const maxVal = Math.max(1, ...dailyPoints.map((p) => Math.max(p.pageViews || 0, p.visits || 0)));
     const yTicksCount = Math.min(5, maxVal);
 
     const svg = createSvgEl("svg", {
@@ -1473,7 +1475,7 @@
     });
 
     const pvCoords = dailyPoints.map((p, idx) => [xForIndex(idx), yForVal(p.pageViews || 0)]);
-    const uqCoords = dailyPoints.map((p, idx) => [xForIndex(idx), yForVal(p.uniques || 0)]);
+    const uqCoords = dailyPoints.map((p, idx) => [xForIndex(idx), yForVal(p.visits || 0)]);
 
     const buildPath = (coords) =>
       coords.map(([x, y], i) => `${i === 0 ? "M" : "L"} ${x.toFixed(2)} ${y.toFixed(2)}`).join(" ");
@@ -1516,7 +1518,7 @@
     dailyPoints.forEach((pt, idx) => {
       const x = xForIndex(idx);
       const yPv = yForVal(pt.pageViews || 0);
-      const yUq = yForVal(pt.uniques || 0);
+      const yUq = yForVal(pt.visits || 0);
       const hit = createSvgEl("rect", {
         x: x - Math.max(8, plotW / Math.max(dailyPoints.length, 1) / 2),
         y: pad.top,
@@ -1526,7 +1528,7 @@
         style: "cursor: crosshair;",
       });
       hit.addEventListener("mouseenter", () => {
-        tooltip.textContent = `${pt.date} · Visitors: ${formatCompactNumber(pt.uniques)} · Page views: ${formatCompactNumber(pt.pageViews)} · Requests: ${formatCompactNumber(pt.requests)}`;
+        tooltip.textContent = `${pt.date} · Visits: ${formatCompactNumber(pt.visits)} · Page views: ${formatCompactNumber(pt.pageViews)}`;
         tooltip.style.left = `${(x / width) * 100}%`;
         tooltip.style.top = `${(Math.min(yPv, yUq) / height) * 100}%`;
         tooltip.hidden = false;
@@ -1553,13 +1555,13 @@
     }
 
     const hours = Array.isArray(byHourUtc) ? byHourUtc : [];
-    const metricKey = hours.some((h) => (h.pageViews || 0) > 0) ? "pageViews" : "requests";
+    const metricKey = hours.some((h) => (h.visits || 0) > 0) ? "visits" : "pageViews";
     const maxVal = Math.max(1, ...hours.map((h) => h[metricKey] || 0));
     if (!hours.length || hours.every((h) => (h[metricKey] || 0) === 0)) {
       const empty = document.createElement("p");
       empty.className = "form-hint";
       empty.style.margin = "16px 0";
-      empty.textContent = "No hourly traffic recorded in the last 72 hours.";
+      empty.textContent = "No human visits recorded in this period yet.";
       container.appendChild(empty);
       return;
     }
@@ -1623,7 +1625,7 @@
         style: "cursor: pointer;",
       });
       bar.addEventListener("mouseenter", () => {
-        tooltip.textContent = `${entry.label} UTC · Visitors: ${formatCompactNumber(entry.uniques)} · Views: ${formatCompactNumber(entry.pageViews)} · Reqs: ${formatCompactNumber(entry.requests)}`;
+        tooltip.textContent = `${entry.label} UTC · Visits: ${formatCompactNumber(entry.visits)} · Page views: ${formatCompactNumber(entry.pageViews)}`;
         tooltip.style.left = `${((x + barW / 2) / width) * 100}%`;
         tooltip.style.top = `${(y / height) * 100}%`;
         tooltip.hidden = false;
@@ -1655,19 +1657,20 @@
     if (!container) return;
     container.replaceChildren();
     const list = Array.isArray(countries) ? countries : [];
-    const total = list.reduce((sum, c) => sum + (c.requests || 0), 0);
+    const total = list.reduce((sum, c) => sum + (c.visits || c.pageViews || 0), 0);
     if (statEl) statEl.textContent = list.length ? `Top ${list.length}` : "No data";
 
     if (!list.length) {
       const empty = document.createElement("p");
       empty.className = "form-hint";
-      empty.textContent = "No country data recorded in this period.";
+      empty.textContent = "No country data recorded in this period yet.";
       container.appendChild(empty);
       return;
     }
 
-    const maxReq = Math.max(1, list[0].requests || 1);
+    const maxVal = Math.max(1, list[0].visits || list[0].pageViews || 1);
     list.forEach((c) => {
+      const primary = c.visits || c.pageViews || 0;
       const row = document.createElement("div");
       row.className = "country-bar-row";
 
@@ -1677,8 +1680,8 @@
       nameEl.textContent = c.label || c.code;
       const valEl = document.createElement("span");
       valEl.className = "country-bar-val";
-      const pct = total > 0 ? Math.round((c.requests / total) * 100) : 0;
-      valEl.textContent = `${formatCompactNumber(c.requests)} reqs (${pct}%)`;
+      const pct = total > 0 ? Math.round((primary / total) * 100) : 0;
+      valEl.textContent = `${formatCompactNumber(c.visits)} visits · ${formatCompactNumber(c.pageViews)} views (${pct}%)`;
       head.appendChild(nameEl);
       head.appendChild(valEl);
 
@@ -1686,7 +1689,49 @@
       track.className = "country-bar-track";
       const fill = document.createElement("div");
       fill.className = "country-bar-fill";
-      fill.style.width = `${Math.max(2, Math.round((c.requests / maxReq) * 100))}%`;
+      fill.style.width = `${Math.max(2, Math.round((primary / maxVal) * 100))}%`;
+      track.appendChild(fill);
+
+      row.appendChild(head);
+      row.appendChild(track);
+      container.appendChild(row);
+    });
+  }
+
+  function renderTopPages(container, statEl, pages) {
+    if (!container) return;
+    container.replaceChildren();
+    const list = Array.isArray(pages) ? pages : [];
+    if (statEl) statEl.textContent = list.length ? `Top ${list.length} paths` : "No data";
+
+    if (!list.length) {
+      const empty = document.createElement("p");
+      empty.className = "form-hint";
+      empty.textContent = "No page views recorded in this period yet.";
+      container.appendChild(empty);
+      return;
+    }
+
+    const maxViews = Math.max(1, list[0].pageViews || 1);
+    list.forEach((p) => {
+      const row = document.createElement("div");
+      row.className = "country-bar-row";
+
+      const head = document.createElement("div");
+      head.className = "country-bar-head";
+      const pathEl = document.createElement("span");
+      pathEl.textContent = p.path;
+      const valEl = document.createElement("span");
+      valEl.className = "country-bar-val";
+      valEl.textContent = `${formatCompactNumber(p.pageViews)} views · ${formatCompactNumber(p.visits)} visits`;
+      head.appendChild(pathEl);
+      head.appendChild(valEl);
+
+      const track = document.createElement("div");
+      track.className = "country-bar-track";
+      const fill = document.createElement("div");
+      fill.className = "country-bar-fill";
+      fill.style.width = `${Math.max(2, Math.round((p.pageViews / maxViews) * 100))}%`;
       track.appendChild(fill);
 
       row.appendChild(head);
@@ -1705,7 +1750,7 @@
       p.style.margin = "0";
       p.textContent =
         (traffic && (traffic.error || traffic.reason)) ||
-        "Cloudflare Website Traffic analytics is not configured yet.";
+        "Cloudflare Web Analytics is not configured yet.";
       trafficSetupNotice.appendChild(p);
       if (trafficRangeNote) trafficRangeNote.textContent = "";
       return;
@@ -1715,9 +1760,9 @@
     trafficContent.hidden = false;
 
     const totals = traffic.totals || {};
-    if (kpiTrafficUniques) kpiTrafficUniques.textContent = formatCompactNumber(totals.uniques);
+    if (kpiTrafficUniques) kpiTrafficUniques.textContent = formatCompactNumber(totals.visits);
     if (kpiTrafficPageviews) kpiTrafficPageviews.textContent = formatCompactNumber(totals.pageViews);
-    if (kpiTrafficRequests) kpiTrafficRequests.textContent = formatCompactNumber(totals.requests);
+    if (kpiTrafficCountries) kpiTrafficCountries.textContent = formatCompactNumber(totals.countriesCount);
 
     if (trafficRangeNote && traffic.range) {
       trafficRangeNote.textContent = traffic.range.clamped
@@ -1726,12 +1771,13 @@
     }
 
     if (chartHourlyStat) {
-      chartHourlyStat.textContent = `Last ${traffic.hourlyWindowHours || 72}h (UTC)`;
+      chartHourlyStat.textContent = "All visits in period (UTC)";
     }
 
     renderTrafficLineChart(chartTrafficOverTimeEl, traffic.dailyPoints || []);
-    renderHourlyBarChart(chartTrafficHourlyEl, traffic.byHourUtc || [], traffic.hourlyError);
+    renderHourlyBarChart(chartTrafficHourlyEl, traffic.byHourUtc || [], null);
     renderCountryBars(chartTrafficCountriesEl, chartCountriesStat, traffic.topCountries || []);
+    renderTopPages(chartTrafficPagesEl, chartPagesStat, traffic.topPages || []);
   }
 
   function applyQuotaBarStyle(cardEl, pctEl, barEl, pct) {
