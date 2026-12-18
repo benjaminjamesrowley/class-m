@@ -1,0 +1,130 @@
+import { sendPendingReminderEmail } from "./email.js";
+import { getResumeSigningSecret, signResumeToken } from "./utils.js";
+
+const DEFAULT_SITE_URL = "https://class-m-lit.com";
+
+export async function runPendingSubmissionMaintenance(env) {
+  if (!env || !env.DB) {
+    return { skipped: true, reason: "D1 database binding (DB) is not configured" };
+  }
+
+  const siteUrl = String(env.SITE_URL || DEFAULT_SITE_URL).replace(/\/+$/, "");
+  const signingSecret = getResumeSigningSecret(env);
+
+  let remindersSent = 0;
+  let remindersRestricted = 0;
+  let remindersFailed = 0;
+  let deletedCount = 0;
+
+  // 1. Send a one-time reminder email to unfinished ("Not Submitted") drafts older than 2 days
+  try {
+    const { results: dueForReminder } = await env.DB.prepare(
+      `SELECT id, title, author_name, email, word_count, created_at
+       FROM submissions
+       WHERE status = 'pending_payment'
+         AND reminder_sent_at IS NULL
+         AND created_at <= datetime('now', '-2 days')
+       ORDER BY created_at ASC
+       LIMIT 40`
+    ).all();
+
+    for (const row of dueForReminder || []) {
+      let resumeUrl = `${siteUrl}/submit/`;
+      if (signingSecret) {
+        const sig = await signResumeToken(row.id, signingSecret);
+        if (sig) {
+          resumeUrl = `${siteUrl}/api/resume-checkout?id=${encodeURIComponent(row.id)}&sig=${encodeURIComponent(sig)}`;
+        }
+      }
+
+      const result = await sendPendingReminderEmail(env, {
+        to: row.email,
+        authorName: row.author_name,
+        title: row.title,
+        submissionId: row.id,
+        wordCount: Number(row.word_count) || 0,
+        resumeUrl,
+        siteUrl,
+      });
+
+      if (result && result.sent) {
+        await env.DB.prepare(
+          `UPDATE submissions
+           SET reminder_sent_at = datetime('now'), updated_at = datetime('now')
+           WHERE id = ? AND status = 'pending_payment' AND reminder_sent_at IS NULL`
+        )
+          .bind(row.id)
+          .run();
+        remindersSent += 1;
+      } else if (
+        result &&
+        typeof result.error === "string" &&
+        result.error.includes("E_RECIPIENT_PLAN_RESTRICTED")
+      ) {
+        // Avoid retrying hourly against Cloudflare Free plan external-recipient restriction;
+        // row will still be auto-deleted after 9 days total.
+        await env.DB.prepare(
+          `UPDATE submissions
+           SET reminder_sent_at = 'plan_restricted:' || datetime('now'), updated_at = datetime('now')
+           WHERE id = ? AND status = 'pending_payment' AND reminder_sent_at IS NULL`
+        )
+          .bind(row.id)
+          .run();
+        remindersRestricted += 1;
+      } else if (result && result.bounced) {
+        await env.DB.prepare(
+          `UPDATE submissions
+           SET reminder_sent_at = 'bounced:' || datetime('now'), updated_at = datetime('now')
+           WHERE id = ? AND status = 'pending_payment' AND reminder_sent_at IS NULL`
+        )
+          .bind(row.id)
+          .run();
+        remindersFailed += 1;
+      } else {
+        remindersFailed += 1;
+      }
+    }
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        event: "pending_reminder_pass_failed",
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+  }
+
+  // 2. Delete unfinished drafts 7 days after reminder (or 9 days after creation as a safety net)
+  try {
+    const deleteRes = await env.DB.prepare(
+      `DELETE FROM submissions
+       WHERE status = 'pending_payment'
+         AND (
+           (
+             reminder_sent_at IS NOT NULL
+             AND reminder_sent_at NOT LIKE 'plan_restricted:%'
+             AND reminder_sent_at NOT LIKE 'bounced:%'
+             AND reminder_sent_at <= datetime('now', '-7 days')
+           )
+           OR created_at <= datetime('now', '-9 days')
+         )`
+    ).run();
+    deletedCount = Number(deleteRes && deleteRes.meta && deleteRes.meta.changes) || 0;
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        event: "pending_cleanup_pass_failed",
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+  }
+
+  const summary = {
+    remindersSent,
+    remindersRestricted,
+    remindersFailed,
+    deletedCount,
+  };
+
+  console.log(JSON.stringify({ event: "pending_maintenance_completed", ...summary }));
+  return summary;
+}

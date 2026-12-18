@@ -14,10 +14,11 @@ eleventyExcludeFromCollections: true
     </a>
     <nav class="hud-nav" style="flex-wrap: wrap;">
       <button type="button" class="hud-btn is-active" data-status-tab="paid">READY TO REVIEW</button>
-      <button type="button" class="hud-btn" data-status-tab="pending_payment">PENDING</button>
+      <button type="button" class="hud-btn" data-status-tab="pending_payment">NOT SUBMITTED</button>
       <button type="button" class="hud-btn" data-status-tab="published">PUBLISHED</button>
       <button type="button" class="hud-btn" data-status-tab="delisted">DELISTED</button>
       <button type="button" class="hud-btn" data-status-tab="declined">DECLINED</button>
+      <button type="button" class="hud-btn" data-view-tab="publications">PUBLICATIONS</button>
       <button type="button" class="hud-btn" data-view-tab="insights">INSIGHTS</button>
       <button type="button" id="admin-lock-btn" class="hud-btn" hidden>LOCK</button>
       <a href="/" class="hud-btn">STARFIELD</a>
@@ -152,6 +153,56 @@ eleventyExcludeFromCollections: true
     </div>
   </div>
 
+  <!-- Publications Management View -->
+  <section id="admin-publications-panel" hidden>
+    <div class="subpage-card" style="padding: 20px;">
+      <div class="pub-header-row">
+        <div>
+          <p class="eyebrow" style="margin-bottom: 4px;">STANDARD DIRECTORY // D1-MANAGED</p>
+          <h2 style="margin: 0; font-size: 1rem;">Manage Publications</h2>
+        </div>
+        <div class="pub-filter-pills">
+          <button type="button" class="hud-btn hud-btn--small is-active" data-pub-filter="active">
+            ACTIVE (<span id="pub-count-active">0</span>)
+          </button>
+          <button type="button" class="hud-btn hud-btn--small" data-pub-filter="retired">
+            RETIRED / ARCHIVED (<span id="pub-count-retired">0</span>)
+          </button>
+          <button type="button" class="hud-btn hud-btn--small" data-pub-filter="all">
+            ALL (<span id="pub-count-all">0</span>)
+          </button>
+        </div>
+      </div>
+
+      <div class="pub-toolbar">
+        <input
+          id="pub-search-input"
+          type="search"
+          class="retro-input"
+          placeholder="Search publications by name or explainer note..."
+          autocomplete="off"
+        >
+        <form id="pub-add-form" class="pub-add-form">
+          <input
+            id="pub-add-input"
+            type="text"
+            class="retro-input"
+            maxlength="140"
+            placeholder="Add a new standard publication..."
+            autocomplete="off"
+            required
+          >
+          <button type="submit" id="pub-add-btn" class="hud-btn hud-btn--accent">+ ADD</button>
+        </form>
+      </div>
+
+      <p class="form-hint" id="pub-list-meta" style="margin: 0 0 12px;"></p>
+      <div id="pub-list" class="pub-list">
+        <p class="form-hint">Loading publications...</p>
+      </div>
+    </div>
+  </section>
+
   <!-- Insights Dashboard View -->
   <section id="admin-insights-panel" hidden>
     <div class="insights-filter-bar">
@@ -236,6 +287,130 @@ eleventyExcludeFromCollections: true
       </div>
       <div id="chart-over-time" class="line-chart-wrap"></div>
     </article>
+
+    <!-- Website Traffic (Cloudflare GraphQL Analytics) -->
+    <div class="insights-section-head">
+      <div>
+        <p class="eyebrow" style="margin-bottom: 2px;">CLOUDFLARE ZONE ANALYTICS</p>
+        <h2 class="insights-section-title">Website Traffic</h2>
+      </div>
+      <span class="form-hint" id="traffic-range-note"></span>
+    </div>
+
+    <div id="traffic-setup-notice" class="subpage-card insights-notice-card" hidden></div>
+
+    <div id="traffic-content" hidden>
+      <div class="kpi-grid kpi-grid--three">
+        <div class="kpi-card">
+          <span class="kpi-label">UNIQUE VISITORS</span>
+          <span class="kpi-value" id="kpi-traffic-uniques">—</span>
+          <span class="kpi-sub">Distinct visitors in period</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">PAGE VIEWS</span>
+          <span class="kpi-value" id="kpi-traffic-pageviews">—</span>
+          <span class="kpi-sub">HTML pages viewed</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">TOTAL REQUESTS</span>
+          <span class="kpi-value" id="kpi-traffic-requests">—</span>
+          <span class="kpi-sub">All HTTP requests (incl. assets/API)</span>
+        </div>
+      </div>
+
+      <article class="chart-card" style="margin-bottom: 20px;">
+        <div class="chart-card-head">
+          <h2 class="chart-card-title">VISITORS &amp; PAGE VIEWS OVER TIME</h2>
+          <div class="line-chart-legend">
+            <span class="line-chart-legend-item">
+              <span class="pie-swatch" style="background: #5eead4;"></span>
+              <span>Page Views</span>
+            </span>
+            <span class="line-chart-legend-item">
+              <span class="pie-swatch" style="background: #ff9a62;"></span>
+              <span>Unique Visitors</span>
+            </span>
+          </div>
+        </div>
+        <div id="chart-traffic-over-time" class="line-chart-wrap"></div>
+      </article>
+
+      <div class="insights-two-col">
+        <article class="chart-card">
+          <div class="chart-card-head">
+            <h2 class="chart-card-title">VISITS BY TIME OF DAY (UTC)</h2>
+            <span class="chart-card-stat" id="chart-hourly-stat">Last 72h</span>
+          </div>
+          <div id="chart-traffic-hourly" class="line-chart-wrap"></div>
+        </article>
+
+        <article class="chart-card">
+          <div class="chart-card-head">
+            <h2 class="chart-card-title">TOP COUNTRIES / REGIONS</h2>
+            <span class="chart-card-stat" id="chart-countries-stat"></span>
+          </div>
+          <div id="chart-traffic-countries" class="country-bars"></div>
+        </article>
+      </div>
+    </div>
+
+    <!-- Cloudflare D1 Database Usage & Daily Quota -->
+    <div class="insights-section-head">
+      <div>
+        <p class="eyebrow" style="margin-bottom: 2px;">CLOUDFLARE D1 TELEMETRY</p>
+        <h2 class="insights-section-title">D1 Database Usage &amp; Daily Free Limits</h2>
+      </div>
+      <span class="form-hint" id="d1-reset-note">Daily free limits reset at 00:00 UTC</span>
+    </div>
+
+    <div id="d1-setup-notice" class="subpage-card insights-notice-card" hidden></div>
+
+    <div id="d1-content" hidden>
+      <div class="insights-two-col" style="margin-bottom: 16px;">
+        <div class="kpi-card" id="d1-reads-card">
+          <div class="quota-card-head">
+            <span class="kpi-label">ROWS READ TODAY (UTC)</span>
+            <span class="quota-pct" id="d1-reads-pct">0%</span>
+          </div>
+          <span class="kpi-value" id="d1-reads-val">—</span>
+          <div class="quota-bar"><div class="quota-bar-fill" id="d1-reads-bar"></div></div>
+          <span class="kpi-sub" id="d1-reads-sub">of 5,000,000 free daily limit</span>
+        </div>
+
+        <div class="kpi-card" id="d1-writes-card">
+          <div class="quota-card-head">
+            <span class="kpi-label">ROWS WRITTEN TODAY (UTC)</span>
+            <span class="quota-pct" id="d1-writes-pct">0%</span>
+          </div>
+          <span class="kpi-value" id="d1-writes-val">—</span>
+          <div class="quota-bar"><div class="quota-bar-fill" id="d1-writes-bar"></div></div>
+          <span class="kpi-sub" id="d1-writes-sub">of 100,000 free daily limit</span>
+        </div>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <span class="kpi-label">D1 READ QUERIES (PERIOD)</span>
+          <span class="kpi-value" id="d1-period-read-q">—</span>
+          <span class="kpi-sub" id="d1-period-read-rows"></span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">D1 WRITE QUERIES (PERIOD)</span>
+          <span class="kpi-value" id="d1-period-write-q">—</span>
+          <span class="kpi-sub" id="d1-period-write-rows"></span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">READ QUERIES TODAY</span>
+          <span class="kpi-value" id="d1-today-read-q">—</span>
+          <span class="kpi-sub">SQL read executions (UTC)</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">WRITE QUERIES TODAY</span>
+          <span class="kpi-value" id="d1-today-write-q">—</span>
+          <span class="kpi-sub">SQL write executions (UTC)</span>
+        </div>
+      </div>
+    </div>
   </section>
 </div>
 
@@ -247,6 +422,7 @@ eleventyExcludeFromCollections: true
     <p class="form-hint" id="decline-modal-summary" style="margin-bottom: 12px;"></p>
     <form id="decline-modal-form">
       <div class="reason-chips" data-reason-target="decline-reason-input">
+        <button type="button" class="tag-chip" data-reason-text="We could not verify one or more of the publications you suggested, which leaves fewer than the 3 verified rejections required for submission. If you believe there was a typo or can share a link to the publication(s), please reach out to admin@class-m-lit.com.">Unverifiable publication(s)</button>
         <button type="button" class="tag-chip" data-reason-text="We detected content that appears to be plagiarized or not original work.">Plagiarism</button>
         <button type="button" class="tag-chip" data-reason-text="This submission violates our content policy against hate speech, harassment, or abusive material.">Hate speech / Abuse</button>
         <button type="button" class="tag-chip" data-reason-text="This submission does not meet our formatting, length, or rejection guidelines.">Guidelines mismatch</button>
@@ -316,6 +492,127 @@ eleventyExcludeFromCollections: true
       <button type="button" id="delete-confirm-btn" class="hud-btn hud-btn--danger">PERMANENTLY DELETE</button>
       <button type="button" class="hud-btn" data-close-modal="delete-modal">CANCEL</button>
     </div>
+  </div>
+</div>
+
+<!-- Publication Rename Modal -->
+<div id="pub-rename-modal" class="admin-modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="pub-rename-title">
+  <div class="admin-modal">
+    <p class="eyebrow">PUBLICATION DIRECTORY // RENAME</p>
+    <h2 id="pub-rename-title">Rename Publication</h2>
+    <p class="form-hint" id="pub-rename-summary" style="margin-bottom: 10px;"></p>
+    <div id="pub-rename-warning" class="admin-modal-warning" hidden></div>
+    <form id="pub-rename-form">
+      <div class="form-field">
+        <label for="pub-rename-input" class="form-label">New Publication Name *</label>
+        <input id="pub-rename-input" type="text" class="retro-input" maxlength="140" required>
+      </div>
+      <div class="form-field">
+        <div class="form-label">Apply Rename To</div>
+        <div class="radio-stack">
+          <label class="checkbox-row">
+            <input type="radio" name="pub-rename-scope" value="all" checked>
+            <span><strong>All existing stories &amp; dropdown</strong> — updates the name on all matching stories and replaces it in the standard list.</span>
+          </label>
+          <label class="checkbox-row">
+            <input type="radio" name="pub-rename-scope" value="future">
+            <span><strong>From now on only</strong> — keeps the old name on existing stories, adds the new name to the dropdown, and retires the old name.</span>
+          </label>
+        </div>
+      </div>
+      <div class="form-field" id="pub-rename-note-wrap" hidden>
+        <label for="pub-rename-note" class="form-label">Optional Explainer Note on Old Name</label>
+        <textarea id="pub-rename-note" class="retro-textarea" style="min-height: 86px;" maxlength="500" placeholder="e.g. Formerly listed under this name; renamed and no longer accepting new submissions under the old title."></textarea>
+        <span class="form-hint">Shown publicly on the old publication's constellation banner and as a tooltip on live story chips.</span>
+      </div>
+      <div class="subpage-actions" style="margin-top: 14px;">
+        <button type="submit" id="pub-rename-confirm-btn" class="hud-btn hud-btn--accent">SAVE RENAME</button>
+        <button type="button" class="hud-btn" data-close-modal="pub-rename-modal">CANCEL</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Publication Remove Modal -->
+<div id="pub-remove-modal" class="admin-modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="pub-remove-title">
+  <div class="admin-modal">
+    <p class="eyebrow">PUBLICATION DIRECTORY // REMOVE</p>
+    <h2 id="pub-remove-title">Remove Publication</h2>
+    <p class="form-hint" id="pub-remove-summary" style="margin-bottom: 10px;"></p>
+    <div id="pub-remove-warning" class="admin-modal-warning" hidden></div>
+    <form id="pub-remove-form">
+      <div class="form-field" id="pub-remove-scope-wrap">
+        <div class="form-label">Removal Scope</div>
+        <div class="radio-stack">
+          <label class="checkbox-row">
+            <input type="radio" name="pub-remove-scope" value="future" checked>
+            <span><strong>From now on only</strong> — hides this publication from future submitters while keeping it intact on existing stories.</span>
+          </label>
+          <label class="checkbox-row">
+            <input type="radio" name="pub-remove-scope" value="all">
+            <span><strong>Remove from all existing stories &amp; dropdown</strong> — strips this tag from every story and permanently deletes it from the directory.</span>
+          </label>
+        </div>
+      </div>
+      <div class="form-field" id="pub-remove-note-wrap">
+        <label for="pub-remove-note" class="form-label">Optional Explainer Note on Retired Name</label>
+        <textarea id="pub-remove-note" class="retro-textarea" style="min-height: 86px;" maxlength="500" placeholder="e.g. This publication has ceased operations or is no longer eligible for new submissions."></textarea>
+        <span class="form-hint">Shown publicly on this publication's constellation banner and as a tooltip on existing live stories.</span>
+      </div>
+      <div class="subpage-actions" style="margin-top: 14px;">
+        <button type="submit" id="pub-remove-confirm-btn" class="hud-btn hud-btn--danger">CONFIRM REMOVE</button>
+        <button type="button" class="hud-btn" data-close-modal="pub-remove-modal">CANCEL</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Publication Consolidate Modal -->
+<div id="pub-consolidate-modal" class="admin-modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="pub-consolidate-title">
+  <div class="admin-modal">
+    <p class="eyebrow">PUBLICATION DIRECTORY // CONSOLIDATE DUPLICATE</p>
+    <h2 id="pub-consolidate-title">Consolidate Publications</h2>
+    <p class="form-hint" id="pub-consolidate-summary" style="margin-bottom: 12px;"></p>
+    <form id="pub-consolidate-form">
+      <div class="form-field">
+        <label for="pub-consolidate-filter" class="form-label">Filter Target Publications</label>
+        <input id="pub-consolidate-filter" type="search" class="retro-input" placeholder="Type to filter list..." autocomplete="off">
+      </div>
+      <div class="form-field">
+        <label for="pub-consolidate-target" class="form-label">Merge Into Canonical Publication *</label>
+        <select id="pub-consolidate-target" class="retro-select" required></select>
+        <span class="form-hint">All existing stories referencing the duplicate will be updated to this publication (deduplicated automatically), and the duplicate will be removed from the dropdown.</span>
+      </div>
+      <div class="subpage-actions" style="margin-top: 14px;">
+        <button type="submit" id="pub-consolidate-confirm-btn" class="hud-btn hud-btn--accent">CONSOLIDATE &amp; MERGE</button>
+        <button type="button" class="hud-btn" data-close-modal="pub-consolidate-modal">CANCEL</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Publication Edit Note / Restore Modal -->
+<div id="pub-note-modal" class="admin-modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="pub-note-title">
+  <div class="admin-modal">
+    <p class="eyebrow">PUBLICATION DIRECTORY // RETIRED ENTRY</p>
+    <h2 id="pub-note-title">Edit Explainer or Restore</h2>
+    <p class="form-hint" id="pub-note-summary" style="margin-bottom: 12px;"></p>
+    <form id="pub-note-form">
+      <div class="form-field">
+        <label for="pub-note-input" class="form-label">Public Explainer Note (Optional)</label>
+        <textarea id="pub-note-input" class="retro-textarea" style="min-height: 96px;" maxlength="500" placeholder="Explain why this name is no longer valid for new submissions..."></textarea>
+      </div>
+      <div class="form-field" style="margin-bottom: 10px;">
+        <label class="checkbox-row">
+          <input id="pub-note-restore" type="checkbox">
+          <span>Restore this publication to the active submitter dropdown</span>
+        </label>
+      </div>
+      <div class="subpage-actions" style="margin-top: 14px;">
+        <button type="submit" id="pub-note-confirm-btn" class="hud-btn hud-btn--accent">SAVE CHANGES</button>
+        <button type="button" class="hud-btn" data-close-modal="pub-note-modal">CANCEL</button>
+      </div>
+    </form>
   </div>
 </div>
 

@@ -10,6 +10,11 @@ STRIPE_WEBHOOK_SECRET=whsec_...
 # Optional Reply-To email address once your editorial inbox (e.g. iCloud+) is configured
 # EMAIL_REPLY_TO=editor@class-m-lit.com
 
+# Optional Cloudflare GraphQL Analytics (for Insights Traffic & D1 Usage panels)
+# Create a read-only token with ONLY: Account -> Account Analytics: Read, Zone -> Analytics: Read
+# CF_ANALYTICS_TOKEN=your-read-only-cloudflare-api-token
+# CF_ZONE_ID=your-class-m-lit-com-zone-id
+
 # Comma-separated server-side promo codes for free submissions & admin testing
 PROMO_CODES=TESTFREE,FOUNDING
 

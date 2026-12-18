@@ -185,3 +185,41 @@ export async function verifyStripeSignature(rawBody, sigHeader, secret, toleranc
   }
   return false;
 }
+
+export function getResumeSigningSecret(env) {
+  return String(
+    (env && (env.RESUME_TOKEN_SECRET || env.STRIPE_SECRET_KEY || env.ADMIN_SECRET)) || ""
+  ).trim();
+}
+
+export async function signResumeToken(submissionId, secret) {
+  if (!submissionId || !secret) return "";
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(String(secret)),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sigBuf = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    encoder.encode(`resume:${String(submissionId)}`)
+  );
+  return Array.from(new Uint8Array(sigBuf))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+export async function verifyResumeToken(submissionId, providedSig, secret) {
+  if (!submissionId || !providedSig || !secret) return false;
+  const expected = await signResumeToken(submissionId, secret);
+  const provided = String(providedSig).trim().toLowerCase();
+  if (!expected || expected.length !== provided.length) return false;
+  let mismatch = 0;
+  for (let i = 0; i < expected.length; i++) {
+    mismatch |= expected.charCodeAt(i) ^ provided.charCodeAt(i);
+  }
+  return mismatch === 0;
+}

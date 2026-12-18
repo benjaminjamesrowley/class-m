@@ -1,5 +1,6 @@
+import { runPendingSubmissionMaintenance } from "./lib/cron.js";
 import { jsonResponse } from "./lib/utils.js";
-import { handleCreateCheckout } from "./routes/create-checkout.js";
+import { handleCreateCheckout, handleResumeCheckout } from "./routes/create-checkout.js";
 import { handleStripeWebhook } from "./routes/stripe-webhook.js";
 import {
   handleConstellationPage,
@@ -10,12 +11,18 @@ import {
   handleStoryPage,
 } from "./routes/public.js";
 import {
+  handleAdminAddPublication,
+  handleAdminConsolidatePublication,
   handleAdminDecline,
   handleAdminDelete,
   handleAdminDelist,
   handleAdminInsights,
+  handleAdminPublications,
   handleAdminPublish,
+  handleAdminRemovePublication,
+  handleAdminRenamePublication,
   handleAdminSubmissions,
+  handleAdminUpdatePublicationNote,
 } from "./routes/admin.js";
 
 async function handleHealth(env) {
@@ -50,6 +57,7 @@ async function handleHealth(env) {
       adminPassphrase: Boolean(env.ADMIN_SECRET),
       emailNotifications: Boolean(env.EMAIL),
       promoCodes: Boolean(env.PROMO_CODES),
+      cloudflareAnalytics: Boolean(env.CF_ANALYTICS_TOKEN),
     },
   });
 }
@@ -89,6 +97,11 @@ export default {
         return await handleCreateCheckout(request, env);
       }
 
+      if (pathname === "/api/resume-checkout") {
+        if (method !== "GET") return jsonResponse({ error: "Method not allowed." }, 405);
+        return await handleResumeCheckout(request, env);
+      }
+
       if (pathname === "/api/stripe-webhook") {
         if (method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
         return await handleStripeWebhook(request, env);
@@ -123,6 +136,36 @@ export default {
       if (pathname === "/api/admin/delete") {
         if (method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
         return await handleAdminDelete(request, env, ctx);
+      }
+
+      if (pathname === "/api/admin/publications") {
+        if (method !== "GET") return jsonResponse({ error: "Method not allowed." }, 405);
+        return await handleAdminPublications(request, env);
+      }
+
+      if (pathname === "/api/admin/publications/add") {
+        if (method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
+        return await handleAdminAddPublication(request, env, ctx);
+      }
+
+      if (pathname === "/api/admin/publications/rename") {
+        if (method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
+        return await handleAdminRenamePublication(request, env, ctx);
+      }
+
+      if (pathname === "/api/admin/publications/remove") {
+        if (method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
+        return await handleAdminRemovePublication(request, env, ctx);
+      }
+
+      if (pathname === "/api/admin/publications/consolidate") {
+        if (method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
+        return await handleAdminConsolidatePublication(request, env, ctx);
+      }
+
+      if (pathname === "/api/admin/publications/note") {
+        if (method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
+        return await handleAdminUpdatePublicationNote(request, env, ctx);
       }
 
       if (pathname.startsWith("/api/")) {
@@ -168,6 +211,15 @@ export default {
         })
       );
       return jsonResponse({ error: "Internal server error." }, 500);
+    }
+  },
+
+  async scheduled(event, env, ctx) {
+    const task = runPendingSubmissionMaintenance(env);
+    if (ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil(task);
+    } else {
+      await task;
     }
   },
 };

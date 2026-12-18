@@ -20,6 +20,7 @@
   const constellationBanner = document.getElementById("constellation-banner");
   const constellationTitleEl = document.getElementById("constellation-title");
   const constellationCountEl = document.getElementById("constellation-count");
+  const constellationNoteEl = document.getElementById("constellation-note");
   const constellationRecenterBtn = document.getElementById("constellation-recenter-btn");
   const constellationShareBtn = document.getElementById("constellation-share-btn");
   const constellationClearBtn = document.getElementById("constellation-clear-btn");
@@ -97,6 +98,7 @@
   const VIEWPORT_PREFETCH_BATCH_SIZE = 15; // Nearest uncached stars prefetched per settled view
   const MAX_SESSION_PREFETCH = 75; // Soft per-session cap for automatic viewport prefetching
   let stories = [];
+  let publicationNotes = {};
   let starPropsBySlug = new Map(); // Deterministic visual star properties per story
   let sectorSlots = []; // Repeating sector star slots inside [0, SECTOR_SIZE)^3
   let primarySlotBySlug = new Map(); // Single canonical 3D star per unique story (used for finite constellations)
@@ -395,6 +397,20 @@
         countText += " (TRY MATCH: ANY)";
       }
       constellationCountEl.textContent = countText;
+      if (constellationNoteEl) {
+        const venueNotes = filter.venues
+          .map((slug) => publicationNotes[slug])
+          .filter((entry) => entry && entry.note);
+        if (venueNotes.length) {
+          constellationNoteEl.textContent = venueNotes
+            .map((entry) => (venueNotes.length > 1 ? `${entry.name}: ${entry.note}` : entry.note))
+            .join(" · ");
+          constellationNoteEl.hidden = false;
+        } else {
+          constellationNoteEl.textContent = "";
+          constellationNoteEl.hidden = true;
+        }
+      }
       constellationBanner.hidden = false;
       constellationsToggle.classList.add("is-active");
     }
@@ -963,10 +979,16 @@
 
     (story.rejectedBy || []).forEach((venue, i) => {
       const slug = story.rejectedBySlugs[i];
+      const noteEntry = publicationNotes[slug];
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "tag-chip tag-chip--venue";
-      btn.textContent = venue;
+      if (noteEntry && noteEntry.note) {
+        btn.title = noteEntry.note;
+        btn.textContent = `${venue} ⓘ`;
+      } else {
+        btn.textContent = venue;
+      }
       btn.addEventListener("click", () => {
         closeStoryOverlay({ pushHistory: false });
         applyFilter({ genre: "", venues: [slug], author: "" });
@@ -1917,6 +1939,7 @@
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const payload = await res.json();
       stories = Array.isArray(payload) ? payload : payload.stories || [];
+      publicationNotes = (!Array.isArray(payload) && payload.publicationNotes) || {};
     } catch (err) {
       console.error("Failed to load /api/stories:", err);
       stories = [];

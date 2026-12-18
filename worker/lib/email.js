@@ -488,6 +488,87 @@ export function buildAuthorDelistedEmail({
   return { subject, html, text: textLines.join("\n") };
 }
 
+export function buildPendingReminderEmail({
+  authorName,
+  title,
+  submissionId,
+  wordCount,
+  resumeUrl = "",
+  siteUrl = DEFAULT_SITE_URL,
+  replyTo = "",
+}) {
+  const safeSiteUrl = sanitizeHref(siteUrl);
+  const safeResumeUrl = resumeUrl ? sanitizeHref(resumeUrl, `${safeSiteUrl}/submit/`) : `${safeSiteUrl}/submit/`;
+  const hasDirectResume = Boolean(resumeUrl && /^https?:\/\//i.test(String(resumeUrl)));
+  const name = String(authorName || "Writer").trim();
+  const storyTitle = String(title || "Untitled").trim();
+  const refCode = submissionId ? String(submissionId).slice(0, 8).toUpperCase() : "";
+
+  const metaRows = [
+    { label: "Story", value: storyTitle },
+    { label: "Status", value: "Not yet submitted — payment incomplete" },
+    wordCount ? { label: "Length", value: `${wordCount} words` } : null,
+    refCode ? { label: "Reference", value: refCode } : null,
+  ];
+
+  const subject = `Finish your submission: "${storyTitle}" — CLASS-M`;
+  const preheader = `Your draft "${storyTitle}" is saved—complete payment within 7 days to send it to our editorial queue.`;
+
+  const ctaLabel = hasDirectResume ? "COMPLETE PAYMENT →" : "RETURN TO SUBMISSION FORM →";
+  const resumeNoteHtml = hasDirectResume
+    ? `Your story, bio, and rejection details are already saved—click below to pick up right at payment without re-entering anything.`
+    : `You can return to our submission page anytime to finish submitting your story.`;
+
+  const bodyHtml = `
+    <p style="margin:0 0 16px 0;font-family:${FONT_READING};font-size:16px;line-height:1.72;color:${COLORS.inkProse};">
+      Dear ${escapeHtml(name)},
+    </p>
+    <p style="margin:0 0 16px 0;font-family:${FONT_READING};font-size:16px;line-height:1.72;color:${COLORS.inkProse};">
+      It looks like you started submitting <strong style="color:${COLORS.inkPrimary};">&ldquo;${escapeHtml(storyTitle)}&rdquo;</strong> to CLASS-M a couple of days ago, but payment wasn&rsquo;t completed—so your story hasn&rsquo;t entered our editorial queue yet.
+    </p>
+    ${renderMetadataRows(metaRows)}
+    <p style="margin:0 0 16px 0;font-family:${FONT_READING};font-size:16px;line-height:1.72;color:${COLORS.inkProse};">
+      ${resumeNoteHtml}
+    </p>
+    ${renderActionButton(ctaLabel, safeResumeUrl)}
+    <p style="margin:22px 0 0 0;font-family:${FONT_READING};font-size:15px;line-height:1.68;color:${COLORS.inkMuted};font-style:italic;">
+      If you&rsquo;ve decided not to submit, no action is needed—this unfinished draft will be automatically deleted in 7 days. If you ran into any issue at checkout, feel free to reach out to ${renderMailtoLink(DEFAULT_CONTACT_EMAIL)}.
+    </p>`;
+
+  const html = renderEmailShell({
+    preheader,
+    eyebrow: "UNFINISHED SUBMISSION // REMINDER",
+    heading: "Your Story Is Still Waiting",
+    bodyHtml,
+    siteUrl: safeSiteUrl,
+    replyTo,
+  });
+
+  const textLines = [
+    "CLASS-M — UNFINISHED SUBMISSION REMINDER",
+    "========================================",
+    "",
+    `Dear ${name},`,
+    "",
+    `It looks like you started submitting "${storyTitle}" to CLASS-M a couple of days ago, but payment wasn't completed—so your story hasn't entered our editorial queue yet.`,
+    "",
+    `Story: ${storyTitle}`,
+    wordCount ? `Length: ${wordCount} words` : null,
+    refCode ? `Reference: ${refCode}` : null,
+    "",
+    hasDirectResume
+      ? `Your story, bio, and rejection details are already saved. Complete payment here: ${safeResumeUrl}`
+      : `Return to submit your story here: ${safeResumeUrl}`,
+    "",
+    `If you've decided not to submit, no action is needed—this unfinished draft will be automatically deleted in 7 days. If you ran into any issue at checkout, feel free to email ${DEFAULT_CONTACT_EMAIL}.`,
+    "",
+    `CLASS-M: ${safeSiteUrl}`,
+    replyTo ? `Questions? Reply to ${replyTo}` : null,
+  ].filter((line) => line !== null);
+
+  return { subject, html, text: textLines.join("\n") };
+}
+
 // ============================================================================
 // Cloudflare Email Service Sender
 // ============================================================================
@@ -648,4 +729,22 @@ export async function sendAuthorDelistedEmail(env, { to, authorName, title, reas
     replyTo,
   });
   return sendViaCloudflare(env, { to, ...rendered, template: "story_delisted" });
+}
+
+export async function sendPendingReminderEmail(
+  env,
+  { to, authorName, title, submissionId, wordCount, resumeUrl, siteUrl }
+) {
+  const resolvedSiteUrl = normalizeSiteUrl(siteUrl, env);
+  const replyTo = String((env && env.EMAIL_REPLY_TO) || "").trim();
+  const rendered = buildPendingReminderEmail({
+    authorName,
+    title,
+    submissionId,
+    wordCount,
+    resumeUrl,
+    siteUrl: resolvedSiteUrl,
+    replyTo,
+  });
+  return sendViaCloudflare(env, { to, ...rendered, template: "pending_reminder" });
 }

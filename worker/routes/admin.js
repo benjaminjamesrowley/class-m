@@ -1,3 +1,4 @@
+import { fetchCloudflareInsights } from "../lib/analytics.js";
 import { purgePublicCaches } from "../lib/cache.js";
 import {
   sendAuthorDeclinedEmail,
@@ -5,6 +6,14 @@ import {
   sendAuthorLiveEmail,
 } from "../lib/email.js";
 import { renderMarkdown } from "../lib/markdown.js";
+import {
+  addPublication,
+  consolidatePublications,
+  listPublicationsWithUsage,
+  removePublication,
+  renamePublication,
+  updatePublicationNote,
+} from "../lib/publications.js";
 import { countWords, isAdminAuthorized, jsonResponse, slugify } from "../lib/utils.js";
 
 function parseIsoDateOnly(value) {
@@ -280,6 +289,7 @@ export async function handleAdminInsights(request, env) {
   ].filter((slice) => slice.value > 0);
 
   const overTime = buildTimeSeries(rows, fromDate, toDate);
+  const { traffic, d1Usage } = await fetchCloudflareInsights(env, { fromDate, toDate });
 
   return jsonResponse({
     range: {
@@ -301,6 +311,8 @@ export async function handleAdminInsights(request, env) {
       paymentTypePie,
       overTime,
     },
+    traffic,
+    d1Usage,
   });
 }
 
@@ -325,6 +337,12 @@ export async function handleAdminPublish(request, env, ctx) {
 
   const existing = await env.DB.prepare("SELECT * FROM submissions WHERE id = ?").bind(id).first();
   if (!existing) return jsonResponse({ error: "Submission not found." }, 404);
+  if (existing.status === "pending_payment") {
+    return jsonResponse(
+      { error: 'Unfinished ("Not Submitted") drafts cannot be declined. Use Delete instead.' },
+      400
+    );
+  }
 
   const title = String(body.title ?? existing.title).trim();
   const slug = slugify(body.slug || existing.slug || title);
@@ -408,7 +426,11 @@ export async function handleAdminPublish(request, env, ctx) {
 
   for (const pubName of approveSuggested) {
     statements.push(
-      env.DB.prepare("INSERT OR IGNORE INTO publications (name) VALUES (?)").bind(pubName)
+      env.DB.prepare(
+        `INSERT INTO publications (name, active, note, updated_at)
+         VALUES (?, 1, '', datetime('now'))
+         ON CONFLICT(name) DO UPDATE SET active = 1, updated_at = datetime('now')`
+      ).bind(pubName)
     );
   }
 
@@ -531,6 +553,12 @@ export async function handleAdminDecline(request, env) {
 
   const existing = await env.DB.prepare("SELECT * FROM submissions WHERE id = ?").bind(id).first();
   if (!existing) return jsonResponse({ error: "Submission not found." }, 404);
+  if (existing.status === "pending_payment") {
+    return jsonResponse(
+      { error: 'Unfinished ("Not Submitted") drafts cannot be declined. Use Delete instead.' },
+      400
+    );
+  }
 
   await env.DB.prepare(
     `UPDATE submissions
@@ -591,6 +619,12 @@ export async function handleAdminDelist(request, env, ctx) {
 
   const existing = await env.DB.prepare("SELECT * FROM submissions WHERE id = ?").bind(id).first();
   if (!existing) return jsonResponse({ error: "Submission not found." }, 404);
+  if (existing.status === "pending_payment") {
+    return jsonResponse(
+      { error: 'Unfinished ("Not Submitted") drafts cannot be declined. Use Delete instead.' },
+      400
+    );
+  }
 
   const slug = slugify(existing.slug || existing.title);
 
@@ -657,6 +691,12 @@ export async function handleAdminDelete(request, env, ctx) {
 
   const existing = await env.DB.prepare("SELECT * FROM submissions WHERE id = ?").bind(id).first();
   if (!existing) return jsonResponse({ error: "Submission not found." }, 404);
+  if (existing.status === "pending_payment") {
+    return jsonResponse(
+      { error: 'Unfinished ("Not Submitted") drafts cannot be declined. Use Delete instead.' },
+      400
+    );
+  }
 
   const wasOnSite = existing.status === "published" || existing.status === "delisted";
   const slug = slugify(existing.slug || existing.title);
@@ -683,4 +723,173 @@ export async function handleAdminDelete(request, env, ctx) {
   );
 
   return jsonResponse({ deleted: true, id, wasOnSite, slug });
+}
+
+// =========================================================================
+// PUBLICATIONS MANAGEMENT (/api/admin/publications*)
+// =========================================================================
+
+function schedulePublicationCachePurge(request, ctx, slugs = []) {
+  const url = new URL(request.url);
+  const task = purgePublicCaches(url.origin, {
+    slugs,
+    includePublications: true,
+  });
+  if (ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(task);
+  }
+  return task;
+}
+
+export async function handleAdminPublications(request, env) {
+  if (!(await isAdminAuthorized(request, env))) {
+    return jsonResponse(
+      { error: "Unauthorized. Enter your admin passphrase or authenticate via Cloudflare Access." },
+      401
+    );
+  }
+  if (!env.DB) {
+    return jsonResponse({ error: "D1 database binding (DB) is not configured." }, 503);
+  }
+
+  const data = await listPublicationsWithUsage(env);
+  return jsonResponse(data);
+}
+
+export async function handleAdminAddPublication(request, env, ctx) {
+  if (!(await isAdminAuthorized(request, env))) {
+    return jsonResponse({ error: "Unauthorized." }, 401);
+  }
+  if (!env.DB) {
+    return jsonResponse({ error: "D1 database binding (DB) is not configured." }, 503);
+  }
+
+  const body = await request.json().catch(() => ({}));
+  try {
+    const result = await addPublication(env, body.name);
+    const purgeTask = schedulePublicationCachePurge(request, ctx);
+    if (!ctx || typeof ctx.waitUntil !== "function") await purgeTask;
+    console.log(JSON.stringify({ event: "publication_added", ...result }));
+    return jsonResponse({ ok: true, ...result });
+  } catch (err) {
+    return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 400);
+  }
+}
+
+export async function handleAdminRenamePublication(request, env, ctx) {
+  if (!(await isAdminAuthorized(request, env))) {
+    return jsonResponse({ error: "Unauthorized." }, 401);
+  }
+  if (!env.DB) {
+    return jsonResponse({ error: "D1 database binding (DB) is not configured." }, 503);
+  }
+
+  const body = await request.json().catch(() => ({}));
+  try {
+    const result = await renamePublication(env, {
+      oldName: body.oldName,
+      newName: body.newName,
+      scope: body.scope,
+      note: body.note,
+    });
+    const purgeTask = schedulePublicationCachePurge(request, ctx, result.affectedLiveSlugs);
+    if (!ctx || typeof ctx.waitUntil !== "function") await purgeTask;
+    console.log(
+      JSON.stringify({
+        event: "publication_renamed",
+        oldName: result.oldName,
+        newName: result.newName,
+        scope: result.scope,
+        updatedSubmissionsCount: result.updatedSubmissionsCount,
+      })
+    );
+    return jsonResponse({ ok: true, ...result });
+  } catch (err) {
+    return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 400);
+  }
+}
+
+export async function handleAdminRemovePublication(request, env, ctx) {
+  if (!(await isAdminAuthorized(request, env))) {
+    return jsonResponse({ error: "Unauthorized." }, 401);
+  }
+  if (!env.DB) {
+    return jsonResponse({ error: "D1 database binding (DB) is not configured." }, 503);
+  }
+
+  const body = await request.json().catch(() => ({}));
+  try {
+    const result = await removePublication(env, {
+      name: body.name,
+      scope: body.scope,
+      note: body.note,
+    });
+    const purgeTask = schedulePublicationCachePurge(request, ctx, result.affectedLiveSlugs);
+    if (!ctx || typeof ctx.waitUntil !== "function") await purgeTask;
+    console.log(
+      JSON.stringify({
+        event: "publication_removed",
+        name: result.name,
+        scope: result.scope,
+        updatedSubmissionsCount: result.updatedSubmissionsCount,
+      })
+    );
+    return jsonResponse({ ok: true, ...result });
+  } catch (err) {
+    return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 400);
+  }
+}
+
+export async function handleAdminConsolidatePublication(request, env, ctx) {
+  if (!(await isAdminAuthorized(request, env))) {
+    return jsonResponse({ error: "Unauthorized." }, 401);
+  }
+  if (!env.DB) {
+    return jsonResponse({ error: "D1 database binding (DB) is not configured." }, 503);
+  }
+
+  const body = await request.json().catch(() => ({}));
+  try {
+    const result = await consolidatePublications(env, {
+      sourceName: body.sourceName,
+      targetName: body.targetName,
+    });
+    const purgeTask = schedulePublicationCachePurge(request, ctx, result.affectedLiveSlugs);
+    if (!ctx || typeof ctx.waitUntil !== "function") await purgeTask;
+    console.log(
+      JSON.stringify({
+        event: "publication_consolidated",
+        sourceName: result.sourceName,
+        targetName: result.targetName,
+        updatedSubmissionsCount: result.updatedSubmissionsCount,
+      })
+    );
+    return jsonResponse({ ok: true, ...result });
+  } catch (err) {
+    return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 400);
+  }
+}
+
+export async function handleAdminUpdatePublicationNote(request, env, ctx) {
+  if (!(await isAdminAuthorized(request, env))) {
+    return jsonResponse({ error: "Unauthorized." }, 401);
+  }
+  if (!env.DB) {
+    return jsonResponse({ error: "D1 database binding (DB) is not configured." }, 503);
+  }
+
+  const body = await request.json().catch(() => ({}));
+  try {
+    const result = await updatePublicationNote(env, {
+      name: body.name,
+      note: body.note,
+      active: typeof body.active === "boolean" ? body.active : undefined,
+    });
+    const purgeTask = schedulePublicationCachePurge(request, ctx);
+    if (!ctx || typeof ctx.waitUntil !== "function") await purgeTask;
+    console.log(JSON.stringify({ event: "publication_note_updated", ...result }));
+    return jsonResponse({ ok: true, ...result });
+  } catch (err) {
+    return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 400);
+  }
 }

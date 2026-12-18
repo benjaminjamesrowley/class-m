@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS submissions (
   status_reason TEXT DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-  published_at TEXT
+  published_at TEXT,
+  reminder_sent_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS authors (
@@ -36,7 +37,15 @@ CREATE TABLE IF NOT EXISTS authors (
 
 CREATE TABLE IF NOT EXISTS publications (
   name TEXT PRIMARY KEY,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  active INTEGER NOT NULL DEFAULT 1,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS site_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_submissions_status ON submissions(status, created_at DESC);
@@ -45,3 +54,4 @@ CREATE INDEX IF NOT EXISTS idx_submissions_slug ON submissions(slug);
 CREATE INDEX IF NOT EXISTS idx_submissions_author ON submissions(author_id, status);
 CREATE INDEX IF NOT EXISTS idx_submissions_email ON submissions(email);
 CREATE INDEX IF NOT EXISTS idx_submissions_referral ON submissions(referral_source);
+CREATE INDEX IF NOT EXISTS idx_submissions_pending_reminder ON submissions(status, reminder_sent_at, created_at);

@@ -1,7 +1,7 @@
-import seedPublications from "../../src/_data/publications.json";
 import siteConfig from "../../src/_data/site.json";
 import { getCachedResponse, putCachedResponse } from "../lib/cache.js";
 import { escapeHtml, sanitizeHttpUrl } from "../lib/markdown.js";
+import { getActivePublicationNames, getPublicationNotesMap } from "../lib/publications.js";
 import { jsonResponse, parseJsonArray, slugify, storyRowToDetail, storyRowToSummary } from "../lib/utils.js";
 
 const PUBLIC_JSON_CACHE = "public, max-age=60, s-maxage=300";
@@ -251,20 +251,23 @@ export async function handleGetStories(request, env, ctx) {
   const cached = await getCachedResponse(url.origin, "/api/stories");
   if (cached) return cached;
 
-  const { results } = await env.DB.prepare(
-    `SELECT s.slug, s.title, s.author_id,
-            COALESCE(NULLIF(a.name, ''), s.author_name) AS author_name,
-            s.genres_json, s.rejected_by_json, s.word_count,
-            COALESCE(s.published_at, s.created_at) AS display_date
-     FROM submissions s
-     LEFT JOIN authors a ON a.id = s.author_id
-     WHERE s.status = 'published'
-     ORDER BY COALESCE(s.published_at, s.created_at) DESC`
-  ).all();
+  const [storiesRes, publicationNotes] = await Promise.all([
+    env.DB.prepare(
+      `SELECT s.slug, s.title, s.author_id,
+              COALESCE(NULLIF(a.name, ''), s.author_name) AS author_name,
+              s.genres_json, s.rejected_by_json, s.word_count,
+              COALESCE(s.published_at, s.created_at) AS display_date
+       FROM submissions s
+       LEFT JOIN authors a ON a.id = s.author_id
+       WHERE s.status = 'published'
+       ORDER BY COALESCE(s.published_at, s.created_at) DESC`
+    ).all(),
+    getPublicationNotesMap(env),
+  ]);
 
-  const stories = (results || []).map(storyRowToSummary);
+  const stories = (storiesRes.results || []).map(storyRowToSummary);
   const response = jsonResponse(
-    { stories, total: stories.length },
+    { stories, total: stories.length, publicationNotes },
     200,
     { "Cache-Control": PUBLIC_JSON_CACHE }
   );
@@ -396,35 +399,7 @@ export async function handleGetPublications(request, env, ctx) {
   const cached = await getCachedResponse(url.origin, cachePath);
   if (cached) return cached;
 
-  const seen = new Map();
-  for (const name of Array.isArray(seedPublications) ? seedPublications : []) {
-    const clean = String(name || "").trim();
-    if (clean && !seen.has(clean.toLowerCase())) {
-      seen.set(clean.toLowerCase(), clean);
-    }
-  }
-
-  if (env.DB) {
-    try {
-      const { results } = await env.DB.prepare("SELECT name FROM publications").all();
-      for (const row of results || []) {
-        const clean = String(row.name || "").trim();
-        if (clean && !seen.has(clean.toLowerCase())) {
-          seen.set(clean.toLowerCase(), clean);
-        }
-      }
-    } catch (err) {
-      // Gracefully fall back to seed list if publications table hasn't been migrated yet
-      console.error(
-        JSON.stringify({
-          event: "publications_query_warning",
-          error: err instanceof Error ? err.message : String(err),
-        })
-      );
-    }
-  }
-
-  const merged = Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+  const merged = await getActivePublicationNames(env);
   const response = jsonResponse(merged, 200, {
     "Cache-Control": "public, max-age=300, s-maxage=600",
   });

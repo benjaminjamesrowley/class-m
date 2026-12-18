@@ -37,8 +37,9 @@ Built with **Eleventy 3** (static UI shell) + vanilla JS/CSS + **Cloudflare Work
 
 1. Apply the schema (fresh database) or migration (existing database) to remote D1:
    ```bash
-   # Existing database upgrading to D1 publishing:
+   # Existing database upgrading to D1 publishing & admin enhancements:
    npx wrangler d1 execute class-m-submissions --remote --file=./migrations/0002_d1_publishing.sql
+   npx wrangler d1 execute class-m-submissions --remote --file=./migrations/0003_admin_enhancements.sql
 
    # Or fresh database:
    npx wrangler d1 execute class-m-submissions --remote --file=./schema.sql
@@ -55,6 +56,7 @@ Built with **Eleventy 3** (static UI shell) + vanilla JS/CSS + **Cloudflare Work
    - `STRIPE_WEBHOOK_SECRET` (point Stripe webhook to `https://<your-worker-url>/api/stripe-webhook` for `checkout.session.completed`)
    - `ADMIN_SECRET` (passphrase for `/admin/`)
    - `PROMO_CODES` (optional comma-separated list of free submission / testing codes, e.g. `FOUNDING,TESTFREE`)
+   - `CF_ANALYTICS_TOKEN` & `CF_ZONE_ID` (optional read-only Cloudflare API token with `Zone → Analytics: Read` and `Account → Account Analytics: Read`, plus your `class-m-lit.com` Zone ID, to power Website Traffic & D1 Usage inside `/admin/` Insights)
 4. Onboard your domain for **Cloudflare Email Sending** (required for automated author emails):
    ```bash
    npx wrangler email sending enable class-m-lit.com
@@ -68,4 +70,4 @@ Built with **Eleventy 3** (static UI shell) + vanilla JS/CSS + **Cloudflare Work
 
 - **CSS theme & colors**: Edit the CSS custom properties at the top of `src/css/styles.css`.
 - **Word cap / rules**: Adjust `src/_data/site.json` and `wrangler.jsonc` (`MAX_WORD_COUNT`, `MIN_REJECTIONS`).
-- **Publications directory**: Edit `src/_data/publications.json` for seed venues, or approve custom submitter entries directly in `/admin/` (saved immediately to D1).
+- **Publications directory**: Managed directly in `/admin/` → **Publications** (seeded once from `src/_data/publications.json` into D1; supports Add, Rename, Remove, Consolidate, and public explainer notes for retired names).
