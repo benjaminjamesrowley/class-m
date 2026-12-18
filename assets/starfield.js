@@ -6,9 +6,6 @@
   const ctx = canvas.getContext("2d");
 
   // HUD & UI elements
-  const coordXEl = document.getElementById("coord-x");
-  const coordYEl = document.getElementById("coord-y");
-  const coordZEl = document.getElementById("coord-z");
   const starCountEl = document.getElementById("star-count");
 
   const brandReset = document.getElementById("brand-reset");
@@ -144,12 +141,6 @@
 
   function wrapCoord(value, size) {
     return ((value % size) + size) % size;
-  }
-
-  function formatCoord(n) {
-    const val = Math.round(n / 10);
-    const sign = val < 0 ? "-" : "+";
-    return sign + String(Math.abs(val) % 1000).padStart(3, "0");
   }
 
   function isAnyModalOpen() {
@@ -1033,7 +1024,7 @@
       window.history.pushState({ storySlug: story.slug, filter: { ...filter } }, "", story.url);
     }
 
-    // Quietly prefetch the next star so "NEXT STAR →" opens instantaneously
+    // Quietly prefetch the next star so "ANOTHER STORY →" opens instantaneously
     const nextStory = getNextStoryFor(story.slug);
     if (nextStory && nextStory.slug !== story.slug) {
       prefetchSingleStory(nextStory.slug);
@@ -1563,11 +1554,6 @@
         scheduleViewportPrefetch(isFirstPrefetch ? 50 : 350);
       }
     }
-
-    // Update HUD telemetry coordinates
-    if (coordXEl) coordXEl.textContent = formatCoord(camera.x);
-    if (coordYEl) coordYEl.textContent = formatCoord(camera.y);
-    if (coordZEl) coordZEl.textContent = formatCoord(camera.z);
 
     window.requestAnimationFrame(render);
   }

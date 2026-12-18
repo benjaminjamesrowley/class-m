@@ -1,7 +1,7 @@
 {
   "name": "CLASS-M",
-  "tagline": "A starfield for the red dwarfs — stories rejected everywhere else.",
-  "description": "Class-M is a literary starfield dedicated to the stories no one else wanted. Explore an infinite 3D sky of rejected fiction, filter by constellation, or launch your own red dwarf.",
+  "tagline": "A home for the stories no one else wanted.",
+  "description": "CLASS-M is a home for the stories no one else wanted.",
   "url": "https://class-m-lit.com",
   "maxWordCount": 1000,
   "minRejections": 3,

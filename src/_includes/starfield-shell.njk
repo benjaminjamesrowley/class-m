@@ -19,18 +19,18 @@
         <span class="brand-glyph" aria-hidden="true">✦</span>
         <span class="brand-name">{{ site.name }}</span>
       </a>
-      <span class="brand-sub">RED DWARF LITERARY ARCHIVE</span>
+      <span class="brand-sub">A HOME FOR THE STORIES NO ONE ELSE WANTED</span>
     </div>
 
     <nav class="hud-nav" aria-label="Primary navigation">
+      <a href="/about/" class="hud-btn">ABOUT</a>
       <button type="button" class="hud-btn" id="constellations-toggle" aria-expanded="false" aria-controls="constellations-drawer">
         CONSTELLATIONS
       </button>
-      <button type="button" class="hud-btn" id="random-star-btn" title="Jump to a random star">
-        WARP RANDOM
+      <button type="button" class="hud-btn" id="random-star-btn" title="Jump to a random story">
+        RANDOM STORY
       </button>
       <a href="/submit/" class="hud-btn hud-btn--accent">SUBMIT</a>
-      <a href="/about/" class="hud-btn">ABOUT</a>
     </nav>
   </header>
 
@@ -98,15 +98,13 @@
   <!-- Bottom Telemetry & Controls HUD -->
   <footer class="hud-bottom">
     <div class="hud-telemetry" id="hud-telemetry">
-      <span>SECTOR <strong id="coord-x">000</strong>:<strong id="coord-y">000</strong>:<strong id="coord-z">000</strong></span>
-      <span class="hud-sep">|</span>
-      <span>STARS <strong id="star-count">—</strong></span>
+      <span>AVAILABLE STORIES <strong id="star-count">—</strong></span>
     </div>
 
     <div class="hud-controls-hint">
       <span>DRAG / ARROWS: PAN</span>
       <span class="hud-sep">·</span>
-      <span>SCROLL / PINCH / +/-: ZOOM Z</span>
+      <span>SCROLL / PINCH: ZOOM</span>
       <span class="hud-sep">·</span>
       <span>CLICK STAR: READ</span>
     </div>
@@ -137,7 +135,7 @@
         </div>
         <div class="story-modal-actions">
           <button type="button" class="hud-btn hud-btn--small" id="overlay-share-btn">COPY STORY LINK</button>
-          <button type="button" class="hud-btn hud-btn--small" id="overlay-next-btn">NEXT STAR →</button>
+          <button type="button" class="hud-btn hud-btn--small" id="overlay-next-btn">ANOTHER STORY →</button>
           <button type="button" class="icon-btn" id="overlay-close-btn" aria-label="Return to starfield">×</button>
         </div>
       </div>
@@ -155,8 +153,8 @@
         <footer class="story-footer" id="overlay-story-footer"></footer>
 
         <div class="story-substack-cta">
-          <span>Enjoyed this red dwarf?</span>
-          <a href="{{ site.substackUrl }}" target="_blank" rel="noopener noreferrer">Follow the Class-M Substack dispatch →</a>
+          <span>Want the latest CLASS-M news?</span>
+          <a href="{{ site.substackUrl }}" target="_blank" rel="noopener noreferrer">Follow us on Substack →</a>
         </div>
       </article>
     </div>

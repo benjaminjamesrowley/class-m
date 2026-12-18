@@ -37,7 +37,7 @@
   const feeCheckbox = document.getElementById("fee-confirmed");
   const submitBtn = document.getElementById("submit-btn");
   const defaultSubmitLabel =
-    (submitBtn && submitBtn.dataset.defaultLabel) || "PROCEED TO $3 PAYMENT →";
+    (submitBtn && submitBtn.dataset.defaultLabel) || "PROCEED TO PAYMENT →";
 
   let publications = [];
   const selectedVenues = []; // { name: string, isCustom: boolean }

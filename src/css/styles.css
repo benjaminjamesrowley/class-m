@@ -1472,8 +1472,13 @@ a:hover {
   }
 }
 
+@media (max-width: 1080px) {
+  .brand-sub {
+    display: none;
+  }
+}
+
 @media (max-width: 720px) {
-  .brand-sub,
   .hud-controls-hint {
     display: none;
   }

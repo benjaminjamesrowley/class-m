@@ -12,16 +12,15 @@ pageTitle: Submit a Story
       <span class="brand-name">{{ site.name }}</span>
     </a>
     <nav class="hud-nav">
-      <a href="/" class="hud-btn">← STARFIELD</a>
-      <a href="/about/" class="hud-btn">ABOUT</a>
+      <a href="/" class="hud-btn">← BROWSE</a>
     </nav>
   </header>
 
   <main class="subpage-card">
-    <p class="eyebrow">LAUNCH A RED DWARF // SUBMISSION CONSOLE</p>
+    <p class="eyebrow">SUBMISSIONS // AUTHOR AND STORY INFO</p>
     <h1>Submit a Rejected Story</h1>
     <p class="form-hint" style="margin-bottom: 24px;">
-      Stories must be <strong>{{ site.maxWordCount }} words or fewer</strong> and rejected by at least
+      Stories must be <strong>{{ site.maxWordCount }} words or fewer</strong> and have been rejected by at least
       <strong>{{ site.minRejections }} publications</strong>. After a quick editorial check, we'll place your
       star in the sky and email you your direct link.
     </p>
@@ -106,13 +105,13 @@ pageTitle: Submit a Story
               id="custom-venue-input"
               type="text"
               class="retro-input retro-input--sm"
-              placeholder="Not on the list? Suggest & add a publication..."
+              placeholder="Rejected from a publication not on our list? Add a suggestion here..."
               maxlength="120"
             >
             <button type="button" id="add-custom-venue-btn" class="hud-btn hud-btn--small">+ ADD</button>
           </div>
           <span class="form-hint">
-            Custom publications count immediately toward your {{ site.minRejections }}-rejection minimum and are queued for review into the master directory.
+            Please check the spelling of any suggested publications. Your story may be declined if your suggested publication cannot be found and you have not listed at least {{ site.minRejections }} others.
           </span>
         </div>
       </div>
@@ -135,7 +134,7 @@ pageTitle: Submit a Story
           name="markdown"
           class="retro-textarea"
           required
-          placeholder="Paste your Markdown story here. Use blank lines between paragraphs, *italics*, **bold**, > blockquotes, or --- for scene breaks."
+          placeholder="Type or paste your story here. Use blank lines between paragraphs, one or two asterisks for *italics* or **bold**, and --- for scene breaks. If you're still unsure, you can use the 'Live Preview' button above to see what your story will look like published."
         ></textarea>
 
         <div id="story-preview" class="md-preview-box story-prose" hidden></div>
@@ -170,7 +169,7 @@ pageTitle: Submit a Story
           <input id="rights-confirmed" name="rightsConfirmed" type="checkbox" required>
           <span>
             I confirm that I am the original author of this work, hold the rights to publish it, and grant
-            <strong>CLASS-M</strong> <em>non-exclusive</em> archival publication rights (I retain full copyright and may request removal at any time). *
+            <strong>CLASS-M</strong> non-exclusive publication rights. I retain full copyright and may request removal at any time. *
           </span>
         </label>
 
@@ -178,14 +177,14 @@ pageTitle: Submit a Story
           <input id="fee-confirmed" name="feeConfirmed" type="checkbox" required>
           <span>
             I understand the <strong>${{ site.submissionFeeUsd }} USD</strong> submission fee (waived with a valid promo code) is
-            <strong>non-refundable</strong>, and that Class-M reserves the right to decline spam, plagiarism, or abusive content. *
+            <strong>non-refundable</strong>, and that Class-M reserves the right to decline spam, plagiarism, abusive content, or any other content it deems unfit for the site. *
           </span>
         </label>
       </div>
 
       <div class="subpage-actions">
-        <button type="submit" id="submit-btn" class="hud-btn hud-btn--accent" data-default-label="PROCEED TO ${{ site.submissionFeeUsd }} PAYMENT →" style="padding: 10px 18px; font-size: 0.8rem;">
-          PROCEED TO ${{ site.submissionFeeUsd }} PAYMENT →
+        <button type="submit" id="submit-btn" class="hud-btn hud-btn--accent" data-default-label="PROCEED TO PAYMENT →" style="padding: 10px 18px; font-size: 0.8rem;">
+          PROCEED TO PAYMENT →
         </button>
       </div>
     </form>

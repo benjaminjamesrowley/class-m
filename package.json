@@ -1,7 +1,7 @@
 {
   "name": "class-m",
   "version": "0.1.0",
-  "description": "Class-M: a literary starfield for the red dwarfs — stories rejected elsewhere.",
+  "description": "Class-M: a home for the stories no one else wanted.",
   "scripts": {
     "dev": "npx @11ty/eleventy --serve",
     "build": "npx @11ty/eleventy",

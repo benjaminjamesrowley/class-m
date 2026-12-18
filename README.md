@@ -1,6 +1,6 @@
 # CLASS-M
 
-A retro 3D literary starfield for the red dwarfs — stories rejected everywhere else.
+A home for the stories no one else wanted.
 
 Built with **Eleventy 3** (static UI shell) + vanilla JS/CSS + **Cloudflare Workers & Static Assets** + **Cloudflare D1** (stories, authors, publications, and submissions) + **Stripe Checkout**.
 

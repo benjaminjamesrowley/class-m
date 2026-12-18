@@ -154,13 +154,13 @@ function renderEmailShell({ preheader, eyebrow, heading, bodyHtml, siteUrl, repl
             <td style="padding:0 0 16px 0;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
                 <tr>
-                  <td align="left" valign="middle">
+                  <td align="left" valign="middle" style="white-space:nowrap;">
                     <a href="${escapeHtml(safeSiteUrl)}" target="_blank" style="font-family:${FONT_HUD};font-size:15px;font-weight:700;letter-spacing:0.18em;color:${COLORS.inkPrimary};text-decoration:none;">
                       <span style="color:${COLORS.dwarfRed};">&#10022;</span>&nbsp;CLASS-M
                     </a>
                   </td>
-                  <td align="right" valign="middle" style="font-family:${FONT_HUD};font-size:10px;letter-spacing:0.14em;text-transform:uppercase;color:${COLORS.inkMuted};">
-                    RED DWARF ARCHIVE
+                  <td align="right" valign="middle" style="padding-left:16px;font-family:${FONT_HUD};font-size:10px;line-height:1.4;letter-spacing:0.14em;text-transform:uppercase;color:${COLORS.inkMuted};">
+                    A HOME FOR THE STORIES NO ONE ELSE WANTED
                   </td>
                 </tr>
               </table>
@@ -184,7 +184,7 @@ function renderEmailShell({ preheader, eyebrow, heading, bodyHtml, siteUrl, repl
           <tr>
             <td style="padding:20px 4px 0 4px;">
               <p style="margin:0;font-family:${FONT_HUD};font-size:11px;line-height:1.6;color:${COLORS.inkMuted};">
-                <span style="color:${COLORS.dwarfRed};">&#10022;</span>&nbsp;<a href="${escapeHtml(safeSiteUrl)}" target="_blank" style="color:${COLORS.inkPrimary};text-decoration:none;letter-spacing:0.1em;">CLASS-M</a> &mdash; A starfield for the red dwarfs.
+                <span style="color:${COLORS.dwarfRed};">&#10022;</span>&nbsp;<a href="${escapeHtml(safeSiteUrl)}" target="_blank" style="color:${COLORS.inkPrimary};text-decoration:none;letter-spacing:0.1em;">CLASS-M</a> &mdash; A home for the stories no one else wanted.
                 <a href="${escapeHtml(safeSiteUrl)}" target="_blank" style="color:${COLORS.dwarfAmber};text-decoration:none;">${escapeHtml(displayDomain)}</a>
               </p>
               ${footerReplyLine}
