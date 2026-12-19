@@ -572,11 +572,43 @@ a:hover {
   font-size: 0.76rem;
 }
 
+.admin-header {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.admin-nav {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-left: auto;
+}
+
 .admin-meta-pills {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 16px;
+}
+
+.admin-meta-pills .tag-chip {
+  cursor: default;
+  transition: none;
+  user-select: text;
+}
+
+.admin-meta-pills .tag-chip:hover {
+  border-color: var(--vector-line);
+  color: var(--ink-primary);
+}
+
+.admin-meta-pills .tag-chip--genre:hover {
+  border-color: rgba(255, 154, 98, 0.4);
+  color: var(--dwarf-amber);
+}
+
+.admin-meta-pills .tag-chip--venue:hover {
+  border-color: rgba(234, 231, 223, 0.28);
+  color: var(--ink-primary);
 }
 
 /* ==========================================================================

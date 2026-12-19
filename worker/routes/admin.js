@@ -155,9 +155,11 @@ export async function handleAdminSubmissions(request, env) {
           OR LOWER(slug) LIKE ?
           OR LOWER(id) LIKE ?
           OR LOWER(COALESCE(promo_code, '')) LIKE ?
+          OR LOWER(COALESCE(rejected_by_json, '')) LIKE ?
+          OR LOWER(COALESCE(suggested_publications_json, '')) LIKE ?
        ORDER BY created_at DESC
        LIMIT 250`
-    ).bind(like, like, like, like, like, like);
+    ).bind(like, like, like, like, like, like, like, like);
   } else if (safeStatus === "all") {
     stmt = env.DB.prepare("SELECT * FROM submissions ORDER BY created_at DESC LIMIT 250");
   } else if (safeStatus === "paid") {

@@ -7,12 +7,12 @@ eleventyExcludeFromCollections: true
 
 {% block body %}
 <div class="subpage-shell" style="max-width: 1180px;">
-  <header class="subpage-header" style="flex-wrap: wrap;">
+  <header class="subpage-header admin-header">
     <a href="/" class="brand-logo">
       <span class="brand-glyph" aria-hidden="true">✦</span>
       <span class="brand-name">{{ site.name }} // ADMIN</span>
     </a>
-    <nav class="hud-nav" style="flex-wrap: wrap;">
+    <nav class="hud-nav admin-nav">
       <button type="button" class="hud-btn is-active" data-status-tab="paid">READY TO REVIEW</button>
       <button type="button" class="hud-btn" data-status-tab="pending_payment">NOT SUBMITTED</button>
       <button type="button" class="hud-btn" data-status-tab="published">PUBLISHED</button>
@@ -52,7 +52,7 @@ eleventyExcludeFromCollections: true
         id="admin-search-input"
         type="search"
         class="retro-input"
-        placeholder="Search across all submissions by title, author, email, slug, ID, or promo code..."
+        placeholder="Search across all submissions by title, author, email, rejected by, slug, ID, or promo code..."
         autocomplete="off"
       >
       <button type="button" id="admin-search-clear" class="hud-btn" hidden>CLEAR</button>
