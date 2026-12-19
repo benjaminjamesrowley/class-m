@@ -112,7 +112,7 @@
   let activeStorySlug = app.dataset.initialStory || "";
 
   const filter = {
-    genre: app.dataset.initialGenre || "",
+    genres: app.dataset.initialGenre ? [app.dataset.initialGenre] : [],
     venues: app.dataset.initialVenue ? [app.dataset.initialVenue] : [],
     venueMode: "all", // "all" (AND) | "any" (OR)
     author: app.dataset.initialAuthor || "",
@@ -283,21 +283,32 @@
   // FILTERING & FINITE CONSTELLATIONS
   // =========================================================================
   function hasActiveFilter() {
-    return Boolean(filter.genre || filter.venues.length > 0 || filter.author);
+    return Boolean(filter.genres.length > 0 || filter.venues.length > 0 || filter.author);
   }
 
   function storyMatchesFilterSpec(story, spec) {
-    const hasSpec = Boolean(spec.genre || (spec.venues && spec.venues.length > 0) || spec.author);
+    const specGenres = Array.isArray(spec.genres)
+      ? spec.genres
+      : spec.genre
+        ? [spec.genre]
+        : [];
+    const specVenues = Array.isArray(spec.venues) ? spec.venues : [];
+    const hasSpec = Boolean(specGenres.length > 0 || specVenues.length > 0 || spec.author);
     if (!hasSpec) return true;
-    if (spec.genre && !(story.genreSlugs || []).includes(spec.genre)) return false;
 
-    if (spec.venues && spec.venues.length > 0) {
+    if (specGenres.length > 0) {
+      const storyGenres = story.genreSlugs || [];
+      const matchedAllGenres = specGenres.every((g) => storyGenres.includes(g));
+      if (!matchedAllGenres) return false;
+    }
+
+    if (specVenues.length > 0) {
       const storyVenues = story.rejectedBySlugs || [];
       if (spec.venueMode === "any") {
-        const matchedAny = spec.venues.some((v) => storyVenues.includes(v));
+        const matchedAny = specVenues.some((v) => storyVenues.includes(v));
         if (!matchedAny) return false;
       } else {
-        const matchedAll = spec.venues.every((v) => storyVenues.includes(v));
+        const matchedAll = specVenues.every((v) => storyVenues.includes(v));
         if (!matchedAll) return false;
       }
     }
@@ -315,26 +326,26 @@
   }
 
   function buildFilterUrl() {
-    const hasGenre = Boolean(filter.genre);
+    const genreCount = filter.genres.length;
     const hasAuthor = Boolean(filter.author);
     const venueCount = filter.venues.length;
 
-    if (!hasGenre && !hasAuthor && venueCount === 0) return "/";
+    if (genreCount === 0 && !hasAuthor && venueCount === 0) return "/";
 
     // Clean dedicated static constellation URLs for single-filter states
-    if (hasGenre && !hasAuthor && venueCount === 0) {
-      return `/constellation/genre/${encodeURIComponent(filter.genre)}/`;
+    if (genreCount === 1 && !hasAuthor && venueCount === 0) {
+      return `/constellation/genre/${encodeURIComponent(filter.genres[0])}/`;
     }
-    if (!hasGenre && !hasAuthor && venueCount === 1) {
+    if (genreCount === 0 && !hasAuthor && venueCount === 1) {
       return `/constellation/rejected-by/${encodeURIComponent(filter.venues[0])}/`;
     }
-    if (!hasGenre && hasAuthor && venueCount === 0) {
+    if (genreCount === 0 && hasAuthor && venueCount === 0) {
       return `/constellation/author/${encodeURIComponent(filter.author)}/`;
     }
 
-    // Combined or multi-publication shareable URL
+    // Combined or multi-filter shareable URL
     const params = new URLSearchParams();
-    if (hasGenre) params.set("genre", filter.genre);
+    if (genreCount > 0) params.set("genre", filter.genres.join(","));
     if (venueCount > 0) params.set("rejected-by", filter.venues.join(","));
     if (venueCount > 1 && filter.venueMode === "any") params.set("venue-mode", "any");
     if (hasAuthor) params.set("author", filter.author);
@@ -343,7 +354,14 @@
 
   function parseQueryParamsIntoFilter() {
     const params = new URLSearchParams(window.location.search);
-    if (params.has("genre")) filter.genre = params.get("genre") || "";
+    if (params.has("genre")) {
+      const rawGenres = params.getAll("genre");
+      const parsedGenres = rawGenres
+        .flatMap((val) => val.split(","))
+        .map((s) => s.trim())
+        .filter(Boolean);
+      filter.genres = Array.from(new Set(parsedGenres));
+    }
     if (params.has("rejected-by")) {
       const rawValues = params.getAll("rejected-by");
       const parsed = rawValues
@@ -352,12 +370,18 @@
         .filter(Boolean);
       filter.venues = Array.from(new Set(parsed));
     }
-    if (params.get("venue-mode") === "any") {
+    if (params.get("venue-mode") === "any" && filter.venues.length > 1) {
       filter.venueMode = "any";
-    } else if (params.get("venue-mode") === "all") {
+    } else if (params.get("venue-mode") === "all" || filter.venues.length < 2) {
       filter.venueMode = "all";
     }
     if (params.has("author")) filter.author = params.get("author") || "";
+  }
+
+  function resolveGenreDisplayName(slug) {
+    const match = stories.find((s) => (s.genreSlugs || []).includes(slug));
+    const idx = match ? match.genreSlugs.indexOf(slug) : -1;
+    return idx >= 0 ? match.genres[idx] : slug;
   }
 
   function resolveVenueDisplayName(slug) {
@@ -368,10 +392,9 @@
 
   function resolveFilterLabel() {
     const parts = [];
-    if (filter.genre) {
-      const match = stories.find((s) => (s.genreSlugs || []).includes(filter.genre));
-      const idx = match ? match.genreSlugs.indexOf(filter.genre) : -1;
-      parts.push(idx >= 0 ? match.genres[idx] : filter.genre);
+    if (filter.genres.length > 0) {
+      const names = filter.genres.map(resolveGenreDisplayName);
+      parts.push(names.join(" + "));
     }
     if (filter.venues.length > 0) {
       const names = filter.venues.map(resolveVenueDisplayName);
@@ -464,13 +487,19 @@
   }
 
   function applyFilter(nextFilter, { pushHistory = true, autoFocus = true } = {}) {
-    filter.genre = nextFilter.genre || "";
+    filter.genres = Array.isArray(nextFilter.genres)
+      ? Array.from(new Set(nextFilter.genres.filter(Boolean)))
+      : nextFilter.genre
+        ? [nextFilter.genre]
+        : [];
     filter.venues = Array.isArray(nextFilter.venues)
       ? Array.from(new Set(nextFilter.venues.filter(Boolean)))
       : nextFilter.venue
         ? [nextFilter.venue]
         : [];
-    if (nextFilter.venueMode) {
+    if (filter.venues.length < 2) {
+      filter.venueMode = "all";
+    } else if (nextFilter.venueMode) {
       filter.venueMode = nextFilter.venueMode;
     }
     filter.author = nextFilter.author || "";
@@ -480,7 +509,14 @@
     if (pushHistory && !activeStorySlug) {
       const url = buildFilterUrl();
       if (window.location.pathname + window.location.search !== url) {
-        window.history.pushState({ filter: { ...filter }, storySlug: "" }, "", url);
+        window.history.pushState(
+          {
+            filter: { ...filter, genres: [...filter.genres], venues: [...filter.venues] },
+            storySlug: "",
+          },
+          "",
+          url
+        );
       }
     }
 
@@ -532,11 +568,11 @@
       const isSelected = activeSet.has(item.slug);
 
       let count = 0;
-      if (filter.venueMode === "any") {
-        // In ANY mode, show venues that match active genre/author (plus already-selected)
+      if (filter.venueMode === "any" && filter.venues.length > 1) {
+        // In ANY mode, show venues that match active genres/author (plus already-selected)
         count = stories.filter((s) =>
           storyMatchesFilterSpec(s, {
-            genre: filter.genre,
+            genres: filter.genres,
             venues: [item.slug],
             venueMode: "all",
             author: filter.author,
@@ -547,7 +583,7 @@
         const candidateVenues = isSelected ? filter.venues : [...filter.venues, item.slug];
         count = stories.filter((s) =>
           storyMatchesFilterSpec(s, {
-            genre: filter.genre,
+            genres: filter.genres,
             venues: candidateVenues,
             venueMode: "all",
             author: filter.author,
@@ -597,14 +633,16 @@
   function renderDrawerFilters() {
     if (!genreFilterList || !authorFilterList) return;
 
-    // 1. Compatible Genres (tested against current venues + author)
+    // 1. Compatible Genres (only genres overlapping the full active selection)
     genreFilterList.replaceChildren();
+    const activeGenreSet = new Set(filter.genres);
     const compatibleGenres = [];
     for (const item of catalogGenres) {
-      const isSelected = filter.genre === item.slug;
+      const isSelected = activeGenreSet.has(item.slug);
+      const candidateGenres = isSelected ? filter.genres : [...filter.genres, item.slug];
       const count = stories.filter((s) =>
         storyMatchesFilterSpec(s, {
-          genre: item.slug,
+          genres: candidateGenres,
           venues: filter.venues,
           venueMode: filter.venueMode,
           author: filter.author,
@@ -629,8 +667,11 @@
         btn.dataset.chipGenre = item.slug;
         btn.innerHTML = `${escapeHtml(item.name)} <span class="chip-count">${item.count}</span>`;
         btn.addEventListener("click", () => {
-          const nextGenre = filter.genre === item.slug ? "" : item.slug;
-          applyFilter({ ...filter, genre: nextGenre });
+          const exists = filter.genres.includes(item.slug);
+          const nextGenres = exists
+            ? filter.genres.filter((g) => g !== item.slug)
+            : [...filter.genres, item.slug];
+          applyFilter({ ...filter, genres: nextGenres });
         });
         genreFilterList.appendChild(btn);
       });
@@ -639,14 +680,15 @@
     // 2. Compatible Venues
     renderDrawerVenues();
 
-    // 3. Compatible Authors (tested against current genre + venues)
+    // 3. Compatible Authors (only authors overlapping the full active selection)
     authorFilterList.replaceChildren();
     const compatibleAuthors = [];
     for (const item of catalogAuthors) {
       const isSelected = filter.author === item.id;
+      if (filter.author && !isSelected) continue;
       const count = stories.filter((s) =>
         storyMatchesFilterSpec(s, {
-          genre: filter.genre,
+          genres: filter.genres,
           venues: filter.venues,
           venueMode: filter.venueMode,
           author: item.id,
@@ -773,7 +815,7 @@
     bioBtn.textContent = "VIEW AUTHOR CONSTELLATION ✦";
     bioBtn.addEventListener("click", () => {
       closeStoryOverlay({ pushHistory: false });
-      applyFilter({ genre: "", venues: [], author: story.authorId });
+      applyFilter({ genres: [], venues: [], author: story.authorId });
     });
     actionRow.appendChild(bioBtn);
 
@@ -939,7 +981,7 @@
     authorBtn.textContent = story.authorName;
     authorBtn.addEventListener("click", () => {
       closeStoryOverlay({ pushHistory: false });
-      applyFilter({ genre: "", venues: [], author: story.authorId });
+      applyFilter({ genres: [], venues: [], author: story.authorId });
     });
     overlayMeta.appendChild(authorBtn);
 
@@ -965,7 +1007,7 @@
       btn.textContent = genre;
       btn.addEventListener("click", () => {
         closeStoryOverlay({ pushHistory: false });
-        applyFilter({ genre: slug, venues: [], author: "" });
+        applyFilter({ genres: [slug], venues: [], author: "" });
       });
       overlayGenres.appendChild(btn);
     });
@@ -991,7 +1033,7 @@
       }
       btn.addEventListener("click", () => {
         closeStoryOverlay({ pushHistory: false });
-        applyFilter({ genre: "", venues: [slug], author: "" });
+        applyFilter({ genres: [], venues: [slug], author: "" });
       });
       overlayRejections.appendChild(btn);
     });
@@ -1043,7 +1085,14 @@
     resetOverlayScroll();
 
     if (pushHistory && window.location.pathname !== story.url) {
-      window.history.pushState({ storySlug: story.slug, filter: { ...filter } }, "", story.url);
+      window.history.pushState(
+        {
+          storySlug: story.slug,
+          filter: { ...filter, genres: [...filter.genres], venues: [...filter.venues] },
+        },
+        "",
+        story.url
+      );
     }
 
     // Quietly prefetch the next star so "ANOTHER STORY →" opens instantaneously
@@ -1061,7 +1110,14 @@
     if (pushHistory) {
       const returnUrl = buildFilterUrl();
       if (window.location.pathname + window.location.search !== returnUrl) {
-        window.history.pushState({ storySlug: "", filter: { ...filter } }, "", returnUrl);
+        window.history.pushState(
+          {
+            storySlug: "",
+            filter: { ...filter, genres: [...filter.genres], venues: [...filter.venues] },
+          },
+          "",
+          returnUrl
+        );
       }
     }
   }
@@ -1075,19 +1131,19 @@
     const genreBtn = event.target.closest("[data-filter-genre]");
     if (genreBtn) {
       closeStoryOverlay({ pushHistory: false });
-      applyFilter({ genre: genreBtn.dataset.filterGenre, venues: [], author: "" });
+      applyFilter({ genres: [genreBtn.dataset.filterGenre], venues: [], author: "" });
       return;
     }
     const venueBtn = event.target.closest("[data-filter-venue]");
     if (venueBtn) {
       closeStoryOverlay({ pushHistory: false });
-      applyFilter({ genre: "", venues: [venueBtn.dataset.filterVenue], author: "" });
+      applyFilter({ genres: [], venues: [venueBtn.dataset.filterVenue], author: "" });
       return;
     }
     const authorBtn = event.target.closest("[data-filter-author]");
     if (authorBtn) {
       closeStoryOverlay({ pushHistory: false });
-      applyFilter({ genre: "", venues: [], author: authorBtn.dataset.filterAuthor });
+      applyFilter({ genres: [], venues: [], author: authorBtn.dataset.filterAuthor });
     }
   });
 
@@ -1807,13 +1863,13 @@
   });
 
   constellationClearBtn.addEventListener("click", () => {
-    applyFilter({ genre: "", venues: [], venueMode: "all", author: "" }, { autoFocus: false });
+    applyFilter({ genres: [], venues: [], venueMode: "all", author: "" }, { autoFocus: false });
   });
 
   brandReset.addEventListener("click", (event) => {
     event.preventDefault();
     closeStoryOverlay({ pushHistory: false });
-    applyFilter({ genre: "", venues: [], venueMode: "all", author: "" }, { autoFocus: false });
+    applyFilter({ genres: [], venues: [], venueMode: "all", author: "" }, { autoFocus: false });
   });
 
   randomStarBtn.addEventListener("click", () => {
@@ -1901,21 +1957,21 @@
 
     if (genreMatch) {
       applyFilter(
-        { genre: decodeURIComponent(genreMatch[1]), venues: [], author: "" },
+        { genres: [decodeURIComponent(genreMatch[1])], venues: [], author: "" },
         { pushHistory: false }
       );
     } else if (venueMatch) {
       applyFilter(
-        { genre: "", venues: [decodeURIComponent(venueMatch[1])], author: "" },
+        { genres: [], venues: [decodeURIComponent(venueMatch[1])], author: "" },
         { pushHistory: false }
       );
     } else if (authorMatch) {
       applyFilter(
-        { genre: "", venues: [], author: decodeURIComponent(authorMatch[1]) },
+        { genres: [], venues: [], author: decodeURIComponent(authorMatch[1]) },
         { pushHistory: false }
       );
     } else {
-      filter.genre = "";
+      filter.genres = [];
       filter.venues = [];
       filter.venueMode = "all";
       filter.author = "";

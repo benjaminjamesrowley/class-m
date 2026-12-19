@@ -320,6 +320,22 @@ a:hover {
   color: var(--dwarf-amber);
 }
 
+.drawer-intro {
+  margin: -4px 0 0;
+  padding: 10px 12px;
+  background: rgba(255, 94, 66, 0.05);
+  border-left: 2px solid var(--dwarf-red);
+  font-family: var(--font-reading);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+
+.drawer-intro strong {
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
 .drawer-section {
   display: flex;
   flex-direction: column;
