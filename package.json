@@ -7,7 +7,10 @@
     "build": "npx @11ty/eleventy",
     "db:init:local": "wrangler d1 execute class-m-submissions --local --file=./schema.sql",
     "db:seed:local": "wrangler d1 execute class-m-submissions --local --file=./seed.sql",
+    "db:init:staging": "wrangler d1 execute class-m-submissions-staging --env staging --remote --file=./schema.sql",
+    "db:seed:staging": "wrangler d1 execute class-m-submissions-staging --env staging --remote --file=./seed.sql",
     "cf:dev": "npm run build && wrangler dev",
+    "deploy:staging": "npm run build && wrangler deploy --env staging",
     "deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {

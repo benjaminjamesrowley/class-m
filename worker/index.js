@@ -25,6 +25,104 @@ import {
   handleAdminUpdatePublicationNote,
 } from "./routes/admin.js";
 
+function timingSafeEqualString(a, b) {
+  const strA = String(a ?? "");
+  const strB = String(b ?? "");
+  if (!strA || strA.length !== strB.length) return false;
+  let mismatch = 0;
+  for (let i = 0; i < strA.length; i++) {
+    mismatch |= strA.charCodeAt(i) ^ strB.charCodeAt(i);
+  }
+  return mismatch === 0;
+}
+
+function isStagingEnv(env) {
+  return String((env && env.ENVIRONMENT) || "").toLowerCase() === "staging";
+}
+
+function checkStagingAccess(request, env, url) {
+  if (!isStagingEnv(env)) return null;
+
+  // Always block crawlers on staging
+  if (url.pathname === "/robots.txt") {
+    return new Response("User-agent: *\nDisallow: /\n", {
+      status: 200,
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "X-Robots-Tag": "noindex, nofollow",
+      },
+    });
+  }
+
+  // Allow local wrangler dev and Stripe webhooks (which verify HMAC signature in handler)
+  if (url.hostname === "localhost" || url.hostname === "127.0.0.1") {
+    return null;
+  }
+  if (url.pathname === "/api/stripe-webhook") {
+    return null;
+  }
+
+  // Option 1: Cloudflare Zero Trust Access (opt-in via STAGING_TRUST_CF_ACCESS="true" once Access app is enabled)
+  const trustCfAccess = String(env.STAGING_TRUST_CF_ACCESS || "").toLowerCase() === "true";
+  if (
+    trustCfAccess &&
+    request.headers.get("Cf-Access-Authenticated-User-Email") &&
+    request.headers.get("Cf-Access-Jwt-Assertion")
+  ) {
+    return null;
+  }
+
+  // Option 2: HTTP Basic Auth via STAGING_PASSWORD secret (any username works)
+  const expectedPassword = String(env.STAGING_PASSWORD || "").trim();
+  if (expectedPassword) {
+    const authHeader = request.headers.get("Authorization") || "";
+    if (authHeader.startsWith("Basic ")) {
+      try {
+        const decoded = atob(authHeader.slice(6).trim());
+        const colonIdx = decoded.indexOf(":");
+        const providedPassword = colonIdx >= 0 ? decoded.slice(colonIdx + 1) : decoded;
+        if (timingSafeEqualString(providedPassword, expectedPassword)) {
+          return null;
+        }
+      } catch {
+        // Invalid base64; fall through to 401
+      }
+    }
+
+    return new Response("Authentication required for CLASS-M staging.", {
+      status: 401,
+      headers: {
+        "WWW-Authenticate": 'Basic realm="CLASS-M Staging", charset="UTF-8"',
+        "Content-Type": "text/plain; charset=utf-8",
+        "X-Robots-Tag": "noindex, nofollow",
+      },
+    });
+  }
+
+  // Fail closed if neither Access nor STAGING_PASSWORD is configured
+  return new Response(
+    "CLASS-M staging is private. Set the STAGING_PASSWORD secret or enable Cloudflare Zero Trust Access (with STAGING_TRUST_CF_ACCESS=true).",
+    {
+      status: 403,
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "X-Robots-Tag": "noindex, nofollow",
+      },
+    }
+  );
+}
+
+function attachStagingHeaders(response, env) {
+  if (!isStagingEnv(env) || !response) return response;
+  const headers = new Headers(response.headers);
+  headers.set("X-Robots-Tag", "noindex, nofollow");
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 async function handleHealth(env) {
   let dbOk = false;
   let publishedStories = 0;
@@ -48,6 +146,7 @@ async function handleHealth(env) {
 
   return jsonResponse({
     ok: dbOk,
+    environment: String((env && env.ENVIRONMENT) || "production"),
     db: dbOk ? "connected" : "unavailable",
     publishedStories,
     configured: {
@@ -68,7 +167,13 @@ export default {
     const { pathname } = url;
     const method = request.method.toUpperCase();
 
-    try {
+    const stagingGate = checkStagingAccess(request, env, url);
+    if (stagingGate) {
+      return stagingGate;
+    }
+
+    const response = await (async () => {
+      try {
       // Public APIs
       if (pathname === "/api/health" && method === "GET") {
         return await handleHealth(env);
@@ -211,7 +316,10 @@ export default {
         })
       );
       return jsonResponse({ error: "Internal server error." }, 500);
-    }
+      }
+    })();
+
+    return attachStagingHeaders(response, env);
   },
 
   async scheduled(event, env, ctx) {
