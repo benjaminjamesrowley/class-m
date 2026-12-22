@@ -109,7 +109,7 @@ function checkGitBranchGuard(cmd, branch) {
 
     // Always block force-moving or deleting main or staging
     if (
-      /\bgit\b.*\b(?:branch\s+-(?:f|D|d|M|m)|checkout\s+-B|switch\s+-C)\b/i.test(seg) &&
+      /\bgit\b.*\b(?:branch\s+-(?:f|D|d|M|m)|checkout\s+-B|switch\s+-C)\b/.test(seg) &&
       /(?:^|\s)(?:main|staging)(?:\s|$)/i.test(seg)
     ) {
       return `Blocked by class-m branch guard: mutating or deleting protected branches (main/staging) is not allowed.`;
