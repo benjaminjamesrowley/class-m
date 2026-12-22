@@ -89,6 +89,15 @@ function checkStagingAccess(request, env, url) {
       }
     }
 
+    // Fallback for /api/admin/* if a cached client still sends Authorization: Bearer <ADMIN_SECRET>
+    const expectedAdmin = String(env.ADMIN_SECRET || "").trim();
+    if (expectedAdmin && url.pathname.startsWith("/api/admin/")) {
+      const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+      if (bearerMatch && timingSafeEqualString(bearerMatch[1].trim(), expectedAdmin)) {
+        return null;
+      }
+    }
+
     return new Response("Authentication required for CLASS-M staging.", {
       status: 401,
       headers: {

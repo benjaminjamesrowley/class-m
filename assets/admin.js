@@ -226,7 +226,7 @@
     const headers = { ...extra };
     const token = getStoredToken();
     if (token) {
-      headers.Authorization = `Bearer ${token}`;
+      headers["X-Admin-Passphrase"] = token;
     }
     return headers;
   }

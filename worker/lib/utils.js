@@ -119,8 +119,12 @@ export async function isAdminAuthorized(request, env) {
   const cfEmail = request.headers.get("Cf-Access-Authenticated-User-Email");
   if (cfEmail) return true;
 
-  // 2. Built-in passphrase via Authorization: Bearer <ADMIN_SECRET>
+  // 2. Built-in passphrase via X-Admin-Passphrase (avoids colliding with Basic Auth on staging) or Authorization: Bearer
   if (env.ADMIN_SECRET) {
+    const headerPassphrase = (request.headers.get("X-Admin-Passphrase") || "").trim();
+    if (headerPassphrase && (await timingSafeSecretEqual(headerPassphrase, env.ADMIN_SECRET))) {
+      return true;
+    }
     const authHeader = request.headers.get("Authorization") || "";
     const match = authHeader.match(/^Bearer\s+(.+)$/i);
     if (match && (await timingSafeSecretEqual(match[1].trim(), env.ADMIN_SECRET))) {
