@@ -1,0 +1,16 @@
+{
+  "class-m-workflow-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "edit_file|write_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/class-m-guard.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

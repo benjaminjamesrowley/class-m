@@ -27,7 +27,8 @@
     {
       "binding": "DB",
       "database_name": "class-m-submissions",
-      "database_id": "910da4bf-ab71-42a1-acd7-9dff1acaed7c"
+      "database_id": "910da4bf-ab71-42a1-acd7-9dff1acaed7c",
+      "migrations_dir": "migrations"
     }
   ],
   "send_email": [
@@ -39,6 +40,7 @@
     "crons": ["0 * * * *"]
   },
   "vars": {
+    "ENVIRONMENT": "production",
     "MAX_WORD_COUNT": "1000",
     "MIN_REJECTIONS": "3",
     "SUBMISSION_FEE_CENTS": "300",
@@ -46,5 +48,50 @@
     "EMAIL_FROM_NAME": "CLASS-M",
     "CF_ACCOUNT_ID": "21bc4abe82c1a8bda81321e15b1f50a0",
     "D1_DATABASE_ID": "910da4bf-ab71-42a1-acd7-9dff1acaed7c"
+  },
+  "env": {
+    "staging": {
+      "name": "class-m-staging",
+      "workers_dev": true,
+      "assets": {
+        "directory": "./_site",
+        "binding": "ASSETS",
+        "html_handling": "auto-trailing-slash",
+        "not_found_handling": "none",
+        "run_worker_first": true
+      },
+      "observability": {
+        "enabled": true,
+        "logs": {
+          "enabled": true,
+          "head_sampling_rate": 1
+        },
+        "traces": {
+          "enabled": true,
+          "head_sampling_rate": 0.1
+        }
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "class-m-submissions-staging",
+          "database_id": "f165beb9-f36f-4e84-bf72-53e84a6ffda3",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "triggers": {
+        "crons": []
+      },
+      "vars": {
+        "ENVIRONMENT": "staging",
+        "MAX_WORD_COUNT": "1000",
+        "MIN_REJECTIONS": "3",
+        "SUBMISSION_FEE_CENTS": "300",
+        "EMAIL_FROM": "noreply@class-m-lit.com",
+        "EMAIL_FROM_NAME": "CLASS-M (Staging)",
+        "CF_ACCOUNT_ID": "21bc4abe82c1a8bda81321e15b1f50a0",
+        "D1_DATABASE_ID": "f165beb9-f36f-4e84-bf72-53e84a6ffda3"
+      }
+    }
   }
 }
