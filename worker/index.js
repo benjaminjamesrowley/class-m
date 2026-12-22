@@ -36,30 +36,67 @@ function timingSafeEqualString(a, b) {
   return mismatch === 0;
 }
 
+const STAGING_COOKIE_NAME = "class_m_staging_auth";
+
 function isStagingEnv(env) {
   return String((env && env.ENVIRONMENT) || "").toLowerCase() === "staging";
 }
 
-function checkStagingAccess(request, env, url) {
-  if (!isStagingEnv(env)) return null;
+function readCookie(request, name) {
+  const raw = request.headers.get("Cookie") || "";
+  if (!raw) return "";
+  for (const part of raw.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    if (part.slice(0, idx).trim() === name) {
+      return part.slice(idx + 1).trim();
+    }
+  }
+  return "";
+}
+
+async function computeStagingCookieToken(password) {
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(String(password)),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sigBuf = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    encoder.encode("class-m-staging-session-v1")
+  );
+  return Array.from(new Uint8Array(sigBuf))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+async function checkStagingAccess(request, env, url) {
+  if (!isStagingEnv(env)) return { response: null, setCookie: null };
 
   // Always block crawlers on staging
   if (url.pathname === "/robots.txt") {
-    return new Response("User-agent: *\nDisallow: /\n", {
-      status: 200,
-      headers: {
-        "Content-Type": "text/plain; charset=utf-8",
-        "X-Robots-Tag": "noindex, nofollow",
-      },
-    });
+    return {
+      response: new Response("User-agent: *\nDisallow: /\n", {
+        status: 200,
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "X-Robots-Tag": "noindex, nofollow",
+        },
+      }),
+      setCookie: null,
+    };
   }
 
   // Allow local wrangler dev and Stripe webhooks (which verify HMAC signature in handler)
   if (url.hostname === "localhost" || url.hostname === "127.0.0.1") {
-    return null;
+    return { response: null, setCookie: null };
   }
   if (url.pathname === "/api/stripe-webhook") {
-    return null;
+    return { response: null, setCookie: null };
   }
 
   // Option 1: Cloudflare Zero Trust Access (opt-in via STAGING_TRUST_CF_ACCESS="true" once Access app is enabled)
@@ -69,12 +106,18 @@ function checkStagingAccess(request, env, url) {
     request.headers.get("Cf-Access-Authenticated-User-Email") &&
     request.headers.get("Cf-Access-Jwt-Assertion")
   ) {
-    return null;
+    return { response: null, setCookie: null };
   }
 
-  // Option 2: HTTP Basic Auth via STAGING_PASSWORD secret (any username works)
+  // Option 2: Signed session cookie or HTTP Basic Auth via STAGING_PASSWORD secret (any username works)
   const expectedPassword = String(env.STAGING_PASSWORD || "").trim();
   if (expectedPassword) {
+    const expectedCookieToken = await computeStagingCookieToken(expectedPassword);
+    const providedCookieToken = readCookie(request, STAGING_COOKIE_NAME);
+    if (providedCookieToken && timingSafeEqualString(providedCookieToken, expectedCookieToken)) {
+      return { response: null, setCookie: null };
+    }
+
     const authHeader = request.headers.get("Authorization") || "";
     if (authHeader.startsWith("Basic ")) {
       try {
@@ -82,7 +125,11 @@ function checkStagingAccess(request, env, url) {
         const colonIdx = decoded.indexOf(":");
         const providedPassword = colonIdx >= 0 ? decoded.slice(colonIdx + 1) : decoded;
         if (timingSafeEqualString(providedPassword, expectedPassword)) {
-          return null;
+          // Issue an HttpOnly session cookie so browsers don't re-prompt after /api/admin/* 401s
+          return {
+            response: null,
+            setCookie: `${STAGING_COOKIE_NAME}=${expectedCookieToken}; Path=/; HttpOnly; Secure; SameSite=Lax`,
+          };
         }
       } catch {
         // Invalid base64; fall through to 401
@@ -94,37 +141,46 @@ function checkStagingAccess(request, env, url) {
     if (expectedAdmin && url.pathname.startsWith("/api/admin/")) {
       const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
       if (bearerMatch && timingSafeEqualString(bearerMatch[1].trim(), expectedAdmin)) {
-        return null;
+        return { response: null, setCookie: null };
       }
     }
 
-    return new Response("Authentication required for CLASS-M staging.", {
-      status: 401,
-      headers: {
-        "WWW-Authenticate": 'Basic realm="CLASS-M Staging", charset="UTF-8"',
-        "Content-Type": "text/plain; charset=utf-8",
-        "X-Robots-Tag": "noindex, nofollow",
-      },
-    });
+    return {
+      response: new Response("Authentication required for CLASS-M staging.", {
+        status: 401,
+        headers: {
+          "WWW-Authenticate": 'Basic realm="CLASS-M Staging", charset="UTF-8"',
+          "Content-Type": "text/plain; charset=utf-8",
+          "X-Robots-Tag": "noindex, nofollow",
+        },
+      }),
+      setCookie: null,
+    };
   }
 
   // Fail closed if neither Access nor STAGING_PASSWORD is configured
-  return new Response(
-    "CLASS-M staging is private. Set the STAGING_PASSWORD secret or enable Cloudflare Zero Trust Access (with STAGING_TRUST_CF_ACCESS=true).",
-    {
-      status: 403,
-      headers: {
-        "Content-Type": "text/plain; charset=utf-8",
-        "X-Robots-Tag": "noindex, nofollow",
-      },
-    }
-  );
+  return {
+    response: new Response(
+      "CLASS-M staging is private. Set the STAGING_PASSWORD secret or enable Cloudflare Zero Trust Access (with STAGING_TRUST_CF_ACCESS=true).",
+      {
+        status: 403,
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "X-Robots-Tag": "noindex, nofollow",
+        },
+      }
+    ),
+    setCookie: null,
+  };
 }
 
-function attachStagingHeaders(response, env) {
+function attachStagingHeaders(response, env, setCookie = null) {
   if (!isStagingEnv(env) || !response) return response;
   const headers = new Headers(response.headers);
   headers.set("X-Robots-Tag", "noindex, nofollow");
+  if (setCookie) {
+    headers.append("Set-Cookie", setCookie);
+  }
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -176,9 +232,9 @@ export default {
     const { pathname } = url;
     const method = request.method.toUpperCase();
 
-    const stagingGate = checkStagingAccess(request, env, url);
-    if (stagingGate) {
-      return stagingGate;
+    const stagingGate = await checkStagingAccess(request, env, url);
+    if (stagingGate.response) {
+      return stagingGate.response;
     }
 
     const response = await (async () => {
@@ -328,7 +384,7 @@ export default {
       }
     })();
 
-    return attachStagingHeaders(response, env);
+    return attachStagingHeaders(response, env, stagingGate.setCookie);
   },
 
   async scheduled(event, env, ctx) {
