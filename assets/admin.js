@@ -1,4 +1,7 @@
 (() => {
+  const adminLayout = document.querySelector(".admin-layout");
+  const editorPanel = document.getElementById("admin-editor-panel");
+  const editorCloseBtn = document.getElementById("admin-editor-close-btn");
   const queueList = document.getElementById("admin-queue-list");
   const queueHeading = document.getElementById("admin-queue-heading");
   const queueCount = document.getElementById("admin-queue-count");
@@ -368,10 +371,68 @@
   // =========================================================================
   // QUEUE & EDITORIAL CONSOLE
   // =========================================================================
+  const mobileEditorQuery =
+    typeof window.matchMedia === "function" ? window.matchMedia("(max-width: 720px)") : null;
+
+  function isMobileEditorLayout() {
+    return Boolean(mobileEditorQuery && mobileEditorQuery.matches);
+  }
+
+  function dockEditorPanelToLayout() {
+    if (!editorPanel || !adminLayout) return;
+    editorPanel.classList.remove("is-inline-mobile");
+    if (editorPanel.parentElement !== adminLayout) {
+      adminLayout.appendChild(editorPanel);
+    }
+  }
+
+  function syncEditorPanelPlacement({ scrollIntoView = false } = {}) {
+    if (!editorPanel || !adminLayout) return;
+
+    const queueButtons = Array.from(queueList.querySelectorAll(".admin-queue-item"));
+    queueButtons.forEach((el) => {
+      const isSelected = Boolean(selectedItem && el.dataset.submissionId === selectedItem.id);
+      el.classList.toggle("is-selected", isSelected);
+      el.setAttribute("aria-expanded", String(isSelected));
+    });
+
+    if (isMobileEditorLayout() && selectedItem) {
+      const activeBtn = queueButtons.find((el) => el.dataset.submissionId === selectedItem.id);
+      if (activeBtn) {
+        editorPanel.classList.add("is-inline-mobile");
+        editorPanel.classList.remove("is-empty-mobile");
+        activeBtn.insertAdjacentElement("afterend", editorPanel);
+        if (scrollIntoView) {
+          activeBtn.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+        return;
+      }
+    }
+
+    dockEditorPanelToLayout();
+    editorPanel.classList.toggle("is-empty-mobile", isMobileEditorLayout() && !selectedItem);
+  }
+
+  if (editorCloseBtn) {
+    editorCloseBtn.addEventListener("click", () => {
+      resetEditor();
+    });
+  }
+
+  if (mobileEditorQuery) {
+    const handleViewportChange = () => syncEditorPanelPlacement();
+    if (typeof mobileEditorQuery.addEventListener === "function") {
+      mobileEditorQuery.addEventListener("change", handleViewportChange);
+    } else if (typeof mobileEditorQuery.addListener === "function") {
+      mobileEditorQuery.addListener(handleViewportChange);
+    }
+  }
+
   function resetEditor() {
     selectedItem = null;
     editForm.hidden = true;
     emptyMsg.hidden = false;
+    syncEditorPanelPlacement();
   }
 
   function loadSubmissionIntoEditor(item) {
@@ -519,6 +580,8 @@
       delistBtn.hidden = true;
       deleteBtn.textContent = "DELETE...";
     }
+
+    syncEditorPanelPlacement({ scrollIntoView: true });
   }
 
   async function fetchQueue(status, { fromLogin = false } = {}) {
@@ -530,6 +593,7 @@
     }
     if (queueCount) queueCount.textContent = "";
 
+    dockEditorPanelToLayout();
     queueList.replaceChildren();
     const loadingEl = document.createElement("p");
     loadingEl.className = "form-hint";
@@ -564,6 +628,7 @@
       return true;
     } catch (err) {
       showActiveView();
+      dockEditorPanelToLayout();
       queueList.replaceChildren();
       const errEl = document.createElement("p");
       errEl.className = "form-hint";
@@ -574,6 +639,7 @@
   }
 
   function renderQueue() {
+    dockEditorPanelToLayout();
     queueList.replaceChildren();
     if (queueCount) {
       queueCount.textContent = `${submissions.length} ${submissions.length === 1 ? "entry" : "entries"}`;
@@ -586,6 +652,7 @@
         ? `No submissions matching "${currentSearch}".`
         : `No submissions in "${currentStatus}".`;
       queueList.appendChild(emptyEl);
+      syncEditorPanelPlacement();
       return;
     }
 
@@ -634,9 +701,17 @@
       btn.appendChild(topRow);
       btn.appendChild(dateEl);
       btn.appendChild(metaEl);
-      btn.addEventListener("click", () => loadSubmissionIntoEditor(item));
+      btn.addEventListener("click", () => {
+        if (isMobileEditorLayout() && selectedItem && selectedItem.id === item.id) {
+          resetEditor();
+          return;
+        }
+        loadSubmissionIntoEditor(item);
+      });
       queueList.appendChild(btn);
     });
+
+    syncEditorPanelPlacement();
   }
 
   // =========================================================================
@@ -2355,6 +2430,7 @@
   }
 
   // Initialize default Insights period (30 days) and load Ready to Review queue
+  syncEditorPanelPlacement();
   applyDatePreset("30");
   fetchQueue("paid");
 })();

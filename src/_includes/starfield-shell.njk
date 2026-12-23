@@ -23,7 +23,9 @@
     </div>
 
     <nav class="hud-nav" aria-label="Primary navigation">
-      <a href="/about/" class="hud-btn">ABOUT</a>
+      <button type="button" class="hud-btn" id="welcome-open-btn" aria-haspopup="dialog" aria-controls="welcome-overlay">
+        ABOUT
+      </button>
       <button type="button" class="hud-btn" id="constellations-toggle" aria-expanded="false" aria-controls="constellations-drawer">
         CONSTELLATIONS
       </button>
@@ -112,7 +114,6 @@
     </div>
 
     <div class="hud-zoom-controls">
-      <button type="button" class="hud-btn hud-btn--small" id="welcome-open-btn" aria-label="Show Class-M guide" title="About Class-M & controls">?</button>
       <button type="button" class="hud-btn hud-btn--small" id="zoom-out-btn" aria-label="Zoom out">−</button>
       <button type="button" class="hud-btn hud-btn--small" id="zoom-in-btn" aria-label="Zoom in">+</button>
     </div>

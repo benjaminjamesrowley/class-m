@@ -1,13 +1,20 @@
 import siteConfig from "../../src/_data/site.json";
-import { getCachedResponse, putCachedResponse } from "../lib/cache.js";
+import {
+  buildEtag,
+  CDN_BYPASS_CACHE,
+  CLIENT_REVALIDATE_CACHE,
+  getCachedResponse,
+  getDataVersion,
+  ifNoneMatchMatches,
+  notModifiedResponse,
+  putCachedResponse,
+  withClientCacheHeaders,
+} from "../lib/cache.js";
 import { escapeHtml, sanitizeHttpUrl } from "../lib/markdown.js";
 import { getActivePublicationNames, getPublicationNotesMap } from "../lib/publications.js";
 import { jsonResponse, parseJsonArray, slugify, storyRowToDetail, storyRowToSummary } from "../lib/utils.js";
 
-const PUBLIC_JSON_CACHE = "public, max-age=0, must-revalidate, s-maxage=60";
-const PUBLIC_HTML_CACHE = "public, max-age=0, must-revalidate, s-maxage=60";
-
-function renderStatusDocument({ title, eyebrow, heading, body, noIndex = false, status = 200 }) {
+function renderStatusDocument({ title, eyebrow, heading, body, noIndex = false, status = 200, etag = "" }) {
   const siteName = siteConfig.name || "CLASS-M";
   const html = `<!DOCTYPE html>
 <html lang="en">
@@ -47,12 +54,18 @@ function renderStatusDocument({ title, eyebrow, heading, body, noIndex = false, 
   </body>
 </html>`;
 
+  const headers = {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": status === 410 ? CLIENT_REVALIDATE_CACHE : "no-store",
+    "Cloudflare-CDN-Cache-Control": CDN_BYPASS_CACHE,
+  };
+  if (etag && status === 410) {
+    headers.ETag = etag;
+  }
+
   return new Response(html, {
     status,
-    headers: {
-      "Content-Type": "text/html; charset=utf-8",
-      "Cache-Control": status === 410 ? "public, max-age=300" : "no-store",
-    },
+    headers,
   });
 }
 
@@ -231,7 +244,8 @@ function applyShellRewriter(assetResponse, options) {
   const transformed = rewriter.transform(assetResponse);
   const headers = new Headers(transformed.headers);
   headers.set("Content-Type", "text/html; charset=utf-8");
-  headers.set("Cache-Control", PUBLIC_HTML_CACHE);
+  headers.set("Cache-Control", CLIENT_REVALIDATE_CACHE);
+  headers.set("Cloudflare-CDN-Cache-Control", CDN_BYPASS_CACHE);
 
   return new Response(transformed.body, {
     status: 200,
@@ -248,8 +262,14 @@ export async function handleGetStories(request, env, ctx) {
   }
 
   const url = new URL(request.url);
-  const cached = await getCachedResponse(url.origin, "/api/stories");
-  if (cached) return cached;
+  const version = await getDataVersion(env);
+  const etag = buildEtag(version, "stories");
+  if (ifNoneMatchMatches(request, etag)) {
+    return notModifiedResponse(etag);
+  }
+
+  const cached = await getCachedResponse(url.origin, "/api/stories", version);
+  if (cached) return withClientCacheHeaders(cached, etag);
 
   const [storiesRes, publicationNotes] = await Promise.all([
     env.DB.prepare(
@@ -266,14 +286,10 @@ export async function handleGetStories(request, env, ctx) {
   ]);
 
   const stories = (storiesRes.results || []).map(storyRowToSummary);
-  const response = jsonResponse(
-    { stories, total: stories.length, publicationNotes },
-    200,
-    { "Cache-Control": PUBLIC_JSON_CACHE }
-  );
+  const response = jsonResponse({ stories, total: stories.length, publicationNotes }, 200);
 
-  putCachedResponse(url.origin, "/api/stories", response, ctx);
-  return response;
+  putCachedResponse(url.origin, "/api/stories", response, ctx, version);
+  return withClientCacheHeaders(response, etag);
 }
 
 // =========================================================================
@@ -285,12 +301,23 @@ export async function handleGetStoryBySlug(request, env, ctx, rawSlug) {
   }
 
   const slug = slugify(decodeURIComponent(rawSlug || ""));
-  if (!slug) return jsonResponse({ error: "Story not found." }, 404);
+  if (!slug) {
+    return jsonResponse({ error: "Story not found." }, 404, {
+      "Cache-Control": "no-store",
+      "Cloudflare-CDN-Cache-Control": CDN_BYPASS_CACHE,
+    });
+  }
 
   const url = new URL(request.url);
   const cachePath = `/api/stories/${encodeURIComponent(slug)}`;
-  const cached = await getCachedResponse(url.origin, cachePath);
-  if (cached) return cached;
+  const version = await getDataVersion(env);
+  const etag = buildEtag(version, `story-api-${slug}`);
+  if (ifNoneMatchMatches(request, etag)) {
+    return notModifiedResponse(etag);
+  }
+
+  const cached = await getCachedResponse(url.origin, cachePath, version);
+  if (cached) return withClientCacheHeaders(cached, etag);
 
   const row = await env.DB.prepare(
     `SELECT s.slug, s.title, s.status, s.author_id,
@@ -311,21 +338,28 @@ export async function handleGetStoryBySlug(request, env, ctx, rawSlug) {
     .first();
 
   if (!row) {
-    return jsonResponse({ error: "Story not found." }, 404);
+    return jsonResponse({ error: "Story not found." }, 404, {
+      "Cache-Control": "no-store",
+      "Cloudflare-CDN-Cache-Control": CDN_BYPASS_CACHE,
+    });
   }
 
   if (row.status === "delisted") {
     return jsonResponse(
       { delisted: true, slug, message: "This story has been delisted from the Class-M archive." },
       410,
-      { "Cache-Control": "public, max-age=300" }
+      {
+        "Cache-Control": CLIENT_REVALIDATE_CACHE,
+        "Cloudflare-CDN-Cache-Control": CDN_BYPASS_CACHE,
+        ETag: etag,
+      }
     );
   }
 
   const detail = storyRowToDetail(row);
-  const response = jsonResponse(detail, 200, { "Cache-Control": PUBLIC_JSON_CACHE });
-  putCachedResponse(url.origin, cachePath, response, ctx);
-  return response;
+  const response = jsonResponse(detail, 200);
+  putCachedResponse(url.origin, cachePath, response, ctx, version);
+  return withClientCacheHeaders(response, etag);
 }
 
 // =========================================================================
@@ -351,8 +385,18 @@ export async function handleGetStoriesBatch(request, env, ctx) {
     .slice(0, MAX_BATCH_SLUGS)
     .sort();
 
+  const version = await getDataVersion(env);
+  const etag = buildEtag(version, `batch-${uniqueSlugs.join(",") || "empty"}`);
+  if (ifNoneMatchMatches(request, etag)) {
+    return notModifiedResponse(etag);
+  }
+
   if (!uniqueSlugs.length) {
-    return jsonResponse({ stories: {} }, 200, { "Cache-Control": "public, max-age=60" });
+    return jsonResponse({ stories: {} }, 200, {
+      "Cache-Control": CLIENT_REVALIDATE_CACHE,
+      "Cloudflare-CDN-Cache-Control": CDN_BYPASS_CACHE,
+      ETag: etag,
+    });
   }
 
   const placeholders = uniqueSlugs.map(() => "?").join(", ");
@@ -377,12 +421,15 @@ export async function handleGetStoriesBatch(request, env, ctx) {
     storiesBySlug[row.slug] = storyRowToDetail(row);
   }
 
-  const response = jsonResponse(
+  return jsonResponse(
     { stories: storiesBySlug },
     200,
-    { "Cache-Control": "public, max-age=0, must-revalidate" }
+    {
+      "Cache-Control": CLIENT_REVALIDATE_CACHE,
+      "Cloudflare-CDN-Cache-Control": CDN_BYPASS_CACHE,
+      ETag: etag,
+    }
   );
-  return response;
 }
 
 // =========================================================================
@@ -391,15 +438,19 @@ export async function handleGetStoriesBatch(request, env, ctx) {
 export async function handleGetPublications(request, env, ctx) {
   const url = new URL(request.url);
   const cachePath = "/api/publications";
-  const cached = await getCachedResponse(url.origin, cachePath);
-  if (cached) return cached;
+  const version = await getDataVersion(env);
+  const etag = buildEtag(version, "publications");
+  if (ifNoneMatchMatches(request, etag)) {
+    return notModifiedResponse(etag);
+  }
+
+  const cached = await getCachedResponse(url.origin, cachePath, version);
+  if (cached) return withClientCacheHeaders(cached, etag);
 
   const merged = await getActivePublicationNames(env);
-  const response = jsonResponse(merged, 200, {
-    "Cache-Control": PUBLIC_JSON_CACHE,
-  });
-  putCachedResponse(url.origin, cachePath, response, ctx);
-  return response;
+  const response = jsonResponse(merged, 200);
+  putCachedResponse(url.origin, cachePath, response, ctx, version);
+  return withClientCacheHeaders(response, etag);
 }
 
 // =========================================================================
@@ -436,8 +487,14 @@ export async function handleStoryPage(request, env, ctx, rawSlug) {
     });
   }
 
-  const cached = await getCachedResponse(url.origin, canonicalPath);
-  if (cached) return cached;
+  const version = await getDataVersion(env);
+  const etag = buildEtag(version, `story-page-${slug}`);
+  if (ifNoneMatchMatches(request, etag)) {
+    return notModifiedResponse(etag);
+  }
+
+  const cached = await getCachedResponse(url.origin, canonicalPath, version);
+  if (cached) return withClientCacheHeaders(cached, etag);
 
   const row = await env.DB.prepare(
     `SELECT s.slug, s.title, s.status, s.author_id,
@@ -476,6 +533,7 @@ export async function handleStoryPage(request, env, ctx, rawSlug) {
       body: `The story previously located at this address has been delisted and is no longer part of the ${siteConfig.name || "CLASS-M"} archive.`,
       noIndex: true,
       status: 410,
+      etag,
     });
   }
 
@@ -491,8 +549,8 @@ export async function handleStoryPage(request, env, ctx, rawSlug) {
     initialStory: story,
   });
 
-  putCachedResponse(url.origin, canonicalPath, response, ctx);
-  return response;
+  putCachedResponse(url.origin, canonicalPath, response, ctx, version);
+  return withClientCacheHeaders(response, etag);
 }
 
 // =========================================================================
@@ -509,6 +567,15 @@ export async function handleConstellationPage(request, env, ctx, type, rawParam)
   if (url.pathname !== canonicalPath) {
     return Response.redirect(`${url.origin}${canonicalPath}${url.search}`, 301);
   }
+
+  const version = await getDataVersion(env);
+  const etag = buildEtag(version, `constellation-${type}-${param}`);
+  if (ifNoneMatchMatches(request, etag)) {
+    return notModifiedResponse(etag);
+  }
+
+  const cached = await getCachedResponse(url.origin, canonicalPath, version);
+  if (cached) return withClientCacheHeaders(cached, etag);
 
   let displayName = param
     .split("-")
@@ -598,7 +665,7 @@ export async function handleConstellationPage(request, env, ctx, type, rawParam)
   }
 
   const assetRes = await fetchStarfieldShell(request, env);
-  return applyShellRewriter(assetRes, {
+  const response = applyShellRewriter(assetRes, {
     pageTitle,
     pageDescription,
     ogType: "website",
@@ -607,4 +674,7 @@ export async function handleConstellationPage(request, env, ctx, type, rawParam)
     initialVenueSlug: type === "rejected-by" ? param : "",
     initialAuthorId: type === "author" ? param : "",
   });
+
+  putCachedResponse(url.origin, canonicalPath, response, ctx, version);
+  return withClientCacheHeaders(response, etag);
 }

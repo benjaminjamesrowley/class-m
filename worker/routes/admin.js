@@ -1,5 +1,5 @@
 import { fetchCloudflareInsights } from "../lib/analytics.js";
-import { purgePublicCaches } from "../lib/cache.js";
+import { bumpDataVersion, bumpDataVersionStatement, purgePublicCaches } from "../lib/cache.js";
 import {
   sendAuthorDeclinedEmail,
   sendAuthorDelistedEmail,
@@ -466,9 +466,10 @@ export async function handleAdminPublish(request, env, ctx) {
     )
   );
 
+  statements.push(bumpDataVersionStatement(env));
   await env.DB.batch(statements);
 
-  // Purge edge caches so the new or updated story appears immediately
+  // Purge any legacy unversioned edge caches; global invalidation is guaranteed immediately via data_version
   const purgeTask = purgeAllOrigins(request, env, ctx, {
     slugs: [existing.slug, slug],
     includePublications: approveSuggested.length > 0,
@@ -636,6 +637,8 @@ export async function handleAdminDelist(request, env, ctx) {
     .bind(reason, id)
     .run();
 
+  await bumpDataVersion(env);
+
   const url = new URL(request.url);
   const purgeTask = purgeAllOrigins(request, env, ctx, { slugs: [existing.slug, slug] });
   if (!ctx || typeof ctx.waitUntil !== "function") {
@@ -702,6 +705,7 @@ export async function handleAdminDelete(request, env, ctx) {
   await env.DB.prepare("DELETE FROM submissions WHERE id = ?").bind(id).run();
 
   if (wasOnSite) {
+    await bumpDataVersion(env);
     const purgeTask = purgeAllOrigins(request, env, ctx, { slugs: [existing.slug, slug] });
     if (!ctx || typeof ctx.waitUntil !== "function") {
       await purgeTask;
@@ -745,7 +749,8 @@ function purgeAllOrigins(request, env, ctx, opts) {
   return task;
 }
 
-function schedulePublicationCachePurge(request, env, ctx, slugs = []) {
+async function schedulePublicationCachePurge(request, env, ctx, slugs = []) {
+  await bumpDataVersion(env);
   return purgeAllOrigins(request, env, ctx, {
     slugs,
     includePublications: true,
@@ -778,8 +783,7 @@ export async function handleAdminAddPublication(request, env, ctx) {
   const body = await request.json().catch(() => ({}));
   try {
     const result = await addPublication(env, body.name);
-    const purgeTask = schedulePublicationCachePurge(request, env, ctx);
-    if (!ctx || typeof ctx.waitUntil !== "function") await purgeTask;
+    await schedulePublicationCachePurge(request, env, ctx);
     console.log(JSON.stringify({ event: "publication_added", ...result }));
     return jsonResponse({ ok: true, ...result });
   } catch (err) {
@@ -803,8 +807,7 @@ export async function handleAdminRenamePublication(request, env, ctx) {
       scope: body.scope,
       note: body.note,
     });
-    const purgeTask = schedulePublicationCachePurge(request, env, ctx, result.affectedLiveSlugs);
-    if (!ctx || typeof ctx.waitUntil !== "function") await purgeTask;
+    await schedulePublicationCachePurge(request, env, ctx, result.affectedLiveSlugs);
     console.log(
       JSON.stringify({
         event: "publication_renamed",
@@ -835,8 +838,7 @@ export async function handleAdminRemovePublication(request, env, ctx) {
       scope: body.scope,
       note: body.note,
     });
-    const purgeTask = schedulePublicationCachePurge(request, env, ctx, result.affectedLiveSlugs);
-    if (!ctx || typeof ctx.waitUntil !== "function") await purgeTask;
+    await schedulePublicationCachePurge(request, env, ctx, result.affectedLiveSlugs);
     console.log(
       JSON.stringify({
         event: "publication_removed",
@@ -865,8 +867,7 @@ export async function handleAdminConsolidatePublication(request, env, ctx) {
       sourceName: body.sourceName,
       targetName: body.targetName,
     });
-    const purgeTask = schedulePublicationCachePurge(request, env, ctx, result.affectedLiveSlugs);
-    if (!ctx || typeof ctx.waitUntil !== "function") await purgeTask;
+    await schedulePublicationCachePurge(request, env, ctx, result.affectedLiveSlugs);
     console.log(
       JSON.stringify({
         event: "publication_consolidated",
@@ -896,8 +897,7 @@ export async function handleAdminUpdatePublicationNote(request, env, ctx) {
       note: body.note,
       active: typeof body.active === "boolean" ? body.active : undefined,
     });
-    const purgeTask = schedulePublicationCachePurge(request, env, ctx);
-    if (!ctx || typeof ctx.waitUntil !== "function") await purgeTask;
+    await schedulePublicationCachePurge(request, env, ctx);
     console.log(JSON.stringify({ event: "publication_note_updated", ...result }));
     return jsonResponse({ ok: true, ...result });
   } catch (err) {

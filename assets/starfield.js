@@ -1838,11 +1838,28 @@
       }
       return;
     }
+    if (event.metaKey || event.ctrlKey || event.altKey) {
+      // Ignore OS/browser shortcuts (e.g. Cmd+S on macOS suppresses keyup and steals focus)
+      pressedKeys.clear();
+      return;
+    }
     pressedKeys.add(event.code);
   });
 
   window.addEventListener("keyup", (event) => {
+    if (event.key === "Meta" || event.key === "Control" || event.key === "Alt") {
+      pressedKeys.clear();
+      return;
+    }
     pressedKeys.delete(event.code);
+  });
+
+  window.addEventListener("blur", () => {
+    pressedKeys.clear();
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) pressedKeys.clear();
   });
 
   // HUD Button actions
