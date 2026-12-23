@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "description": "Class-M: a home for the stories no one else wanted.",
   "scripts": {
+    "test": "node --test tests/*.test.mjs",
     "dev": "npx @11ty/eleventy --serve",
     "build": "npx @11ty/eleventy",
     "db:init:local": "wrangler d1 execute class-m-submissions --local --file=./schema.sql",

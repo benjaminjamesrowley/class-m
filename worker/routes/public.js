@@ -1,4 +1,4 @@
-import siteConfig from "../../src/_data/site.json";
+import siteConfig from "../../src/_data/site.json" with { type: "json" };
 import {
   buildEtag,
   CDN_BYPASS_CACHE,

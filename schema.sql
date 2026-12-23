@@ -18,6 +18,14 @@ CREATE TABLE IF NOT EXISTS submissions (
   referral_detail TEXT DEFAULT '',
   promo_code TEXT DEFAULT '',
   stripe_session_id TEXT,
+  stripe_payment_intent_id TEXT NOT NULL DEFAULT '',
+  amount_paid_cents INTEGER NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'usd',
+  payment_status_detail TEXT NOT NULL DEFAULT '',
+  client_draft_id TEXT NOT NULL DEFAULT '',
+  submission_fingerprint TEXT NOT NULL DEFAULT '',
+  checkout_lock_until TEXT,
+  checkout_attempt_count INTEGER NOT NULL DEFAULT 0,
   published_url TEXT,
   status_reason TEXT DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -48,6 +56,29 @@ CREATE TABLE IF NOT EXISTS site_meta (
   value TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS submission_checkout_sessions (
+  session_id TEXT PRIMARY KEY,
+  submission_id TEXT NOT NULL,
+  attempt_number INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'open',
+  payment_intent_id TEXT NOT NULL DEFAULT '',
+  amount_cents INTEGER NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'usd',
+  checkout_url TEXT NOT NULL DEFAULT '',
+  expires_at TEXT,
+  refund_id TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS admin_auth_rate_limits (
+  ip_hash TEXT PRIMARY KEY,
+  failed_attempts INTEGER NOT NULL DEFAULT 0,
+  first_failed_at TEXT NOT NULL DEFAULT (datetime('now')),
+  locked_until TEXT,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE INDEX IF NOT EXISTS idx_submissions_status ON submissions(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_submissions_published ON submissions(status, published_at DESC);
 CREATE INDEX IF NOT EXISTS idx_submissions_slug ON submissions(slug);
@@ -55,6 +86,17 @@ CREATE INDEX IF NOT EXISTS idx_submissions_author ON submissions(author_id, stat
 CREATE INDEX IF NOT EXISTS idx_submissions_email ON submissions(email);
 CREATE INDEX IF NOT EXISTS idx_submissions_referral ON submissions(referral_source);
 CREATE INDEX IF NOT EXISTS idx_submissions_pending_reminder ON submissions(status, reminder_sent_at, created_at);
+CREATE INDEX IF NOT EXISTS idx_submissions_payment_intent ON submissions(stripe_payment_intent_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_submissions_active_draft_id
+  ON submissions(client_draft_id)
+  WHERE client_draft_id != '' AND status IN ('pending_payment', 'paid', 'published');
+CREATE UNIQUE INDEX IF NOT EXISTS idx_submissions_active_fingerprint
+  ON submissions(submission_fingerprint)
+  WHERE submission_fingerprint != '' AND status IN ('pending_payment', 'paid', 'published');
+CREATE INDEX IF NOT EXISTS idx_checkout_sessions_submission
+  ON submission_checkout_sessions(submission_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_checkout_sessions_pi
+  ON submission_checkout_sessions(payment_intent_id);
 
 INSERT OR IGNORE INTO site_meta (key, value) VALUES ('data_version', '1');
 

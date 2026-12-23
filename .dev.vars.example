@@ -18,8 +18,20 @@ STRIPE_WEBHOOK_SECRET=whsec_...
 # Comma-separated server-side promo codes for free submissions & admin testing
 PROMO_CODES=TESTFREE,FOUNDING
 
+# Dedicated signing secret for 2-day abandoned-draft resume links (independent of STRIPE_SECRET_KEY)
+RESUME_TOKEN_SECRET=change-me-to-a-long-random-hex-secret
+
 # Built-in passphrase to unlock /admin/ (alternative or complement to Cloudflare Access)
 ADMIN_SECRET=change-me-to-a-long-random-passphrase
 
-# Set to "true" ONLY in local .dev.vars to test /admin without passphrase or Cloudflare Access
+# Cloudflare Zero Trust Access (REQUIRED before the Worker will trust Access JWTs)
+# Find your Team Domain (e.g. yourteam.cloudflareaccess.com) and Application AUD tag in Zero Trust -> Access -> Applications.
+# CF_ACCESS_TEAM_DOMAIN=yourteam.cloudflareaccess.com
+# CF_ACCESS_AUD=your-application-audience-tag
+# Optional extra email allowlist (comma-separated) — even a valid Access JWT must match one of these emails:
+# ADMIN_ALLOWED_EMAILS=you@example.com
+# Set to "true" to completely disable passphrase login and require verified Cloudflare Access JWT for /admin/ and /api/admin/*:
+# ADMIN_REQUIRE_CF_ACCESS=true
+
+# Set to "true" ONLY in local .dev.vars to test /admin without passphrase or Cloudflare Access (never honored in production)
 ADMIN_BYPASS_LOCAL=true

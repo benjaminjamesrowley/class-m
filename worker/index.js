@@ -1,3 +1,10 @@
+import {
+  checkAdminPageAccess,
+  readCookie,
+  timingSafeSecretEqual,
+  verifyCloudflareAccessJwt,
+  withAdminSecurityHeaders,
+} from "./lib/auth.js";
 import { runPendingSubmissionMaintenance } from "./lib/cron.js";
 import { jsonResponse } from "./lib/utils.js";
 import { handleCreateCheckout, handleResumeCheckout } from "./routes/create-checkout.js";
@@ -25,34 +32,10 @@ import {
   handleAdminUpdatePublicationNote,
 } from "./routes/admin.js";
 
-function timingSafeEqualString(a, b) {
-  const strA = String(a ?? "");
-  const strB = String(b ?? "");
-  if (!strA || strA.length !== strB.length) return false;
-  let mismatch = 0;
-  for (let i = 0; i < strA.length; i++) {
-    mismatch |= strA.charCodeAt(i) ^ strB.charCodeAt(i);
-  }
-  return mismatch === 0;
-}
-
 const STAGING_COOKIE_NAME = "class_m_staging_auth";
 
 function isStagingEnv(env) {
   return String((env && env.ENVIRONMENT) || "").toLowerCase() === "staging";
-}
-
-function readCookie(request, name) {
-  const raw = request.headers.get("Cookie") || "";
-  if (!raw) return "";
-  for (const part of raw.split(";")) {
-    const idx = part.indexOf("=");
-    if (idx === -1) continue;
-    if (part.slice(0, idx).trim() === name) {
-      return part.slice(idx + 1).trim();
-    }
-  }
-  return "";
 }
 
 async function computeStagingCookieToken(password) {
@@ -99,14 +82,16 @@ async function checkStagingAccess(request, env, url) {
     return { response: null, setCookie: null };
   }
 
-  // Option 1: Cloudflare Zero Trust Access (opt-in via STAGING_TRUST_CF_ACCESS="true" once Access app is enabled)
+  // Option 1: Cryptographically verified Cloudflare Zero Trust Access JWT
+  // (opt-in via STAGING_TRUST_CF_ACCESS="true" + CF_ACCESS_TEAM_DOMAIN + STAGING_CF_ACCESS_AUD/CF_ACCESS_AUD)
   const trustCfAccess = String(env.STAGING_TRUST_CF_ACCESS || "").toLowerCase() === "true";
-  if (
-    trustCfAccess &&
-    request.headers.get("Cf-Access-Authenticated-User-Email") &&
-    request.headers.get("Cf-Access-Jwt-Assertion")
-  ) {
-    return { response: null, setCookie: null };
+  if (trustCfAccess) {
+    const accessResult = await verifyCloudflareAccessJwt(request, env, {
+      audienceOverride: env.STAGING_CF_ACCESS_AUD || env.CF_ACCESS_AUD || "",
+    });
+    if (accessResult.valid) {
+      return { response: null, setCookie: null };
+    }
   }
 
   // Option 2: Signed session cookie or HTTP Basic Auth via STAGING_PASSWORD secret (any username works)
@@ -114,7 +99,7 @@ async function checkStagingAccess(request, env, url) {
   if (expectedPassword) {
     const expectedCookieToken = await computeStagingCookieToken(expectedPassword);
     const providedCookieToken = readCookie(request, STAGING_COOKIE_NAME);
-    if (providedCookieToken && timingSafeEqualString(providedCookieToken, expectedCookieToken)) {
+    if (providedCookieToken && (await timingSafeSecretEqual(providedCookieToken, expectedCookieToken))) {
       return { response: null, setCookie: null };
     }
 
@@ -124,7 +109,7 @@ async function checkStagingAccess(request, env, url) {
         const decoded = atob(authHeader.slice(6).trim());
         const colonIdx = decoded.indexOf(":");
         const providedPassword = colonIdx >= 0 ? decoded.slice(colonIdx + 1) : decoded;
-        if (timingSafeEqualString(providedPassword, expectedPassword)) {
+        if (await timingSafeSecretEqual(providedPassword, expectedPassword)) {
           // Issue an HttpOnly session cookie so browsers don't re-prompt after /api/admin/* 401s
           return {
             response: null,
@@ -138,9 +123,10 @@ async function checkStagingAccess(request, env, url) {
 
     // Fallback for /api/admin/* if a cached client still sends Authorization: Bearer <ADMIN_SECRET>
     const expectedAdmin = String(env.ADMIN_SECRET || "").trim();
-    if (expectedAdmin && url.pathname.startsWith("/api/admin/")) {
+    const requireAccessOnly = String(env.ADMIN_REQUIRE_CF_ACCESS || "").toLowerCase() === "true";
+    if (expectedAdmin && !requireAccessOnly && url.pathname.startsWith("/api/admin/")) {
       const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
-      if (bearerMatch && timingSafeEqualString(bearerMatch[1].trim(), expectedAdmin)) {
+      if (bearerMatch && (await timingSafeSecretEqual(bearerMatch[1].trim(), expectedAdmin))) {
         return { response: null, setCookie: null };
       }
     }
@@ -277,69 +263,90 @@ export default {
         return await handleStripeWebhook(request, env);
       }
 
-      // Admin APIs
-      if (pathname === "/api/admin/submissions") {
-        if (method !== "GET") return jsonResponse({ error: "Method not allowed." }, 405);
-        return await handleAdminSubmissions(request, env);
-      }
-
-      if (pathname === "/api/admin/insights") {
-        if (method !== "GET") return jsonResponse({ error: "Method not allowed." }, 405);
-        return await handleAdminInsights(request, env);
-      }
-
-      if (pathname === "/api/admin/publish") {
-        if (method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
-        return await handleAdminPublish(request, env, ctx);
-      }
-
-      if (pathname === "/api/admin/decline") {
-        if (method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
-        return await handleAdminDecline(request, env);
-      }
-
-      if (pathname === "/api/admin/delist") {
-        if (method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
-        return await handleAdminDelist(request, env, ctx);
-      }
-
-      if (pathname === "/api/admin/delete") {
-        if (method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
-        return await handleAdminDelete(request, env, ctx);
-      }
-
-      if (pathname === "/api/admin/publications") {
-        if (method !== "GET") return jsonResponse({ error: "Method not allowed." }, 405);
-        return await handleAdminPublications(request, env);
-      }
-
-      if (pathname === "/api/admin/publications/add") {
-        if (method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
-        return await handleAdminAddPublication(request, env, ctx);
-      }
-
-      if (pathname === "/api/admin/publications/rename") {
-        if (method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
-        return await handleAdminRenamePublication(request, env, ctx);
-      }
-
-      if (pathname === "/api/admin/publications/remove") {
-        if (method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
-        return await handleAdminRemovePublication(request, env, ctx);
-      }
-
-      if (pathname === "/api/admin/publications/consolidate") {
-        if (method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
-        return await handleAdminConsolidatePublication(request, env, ctx);
-      }
-
-      if (pathname === "/api/admin/publications/note") {
-        if (method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
-        return await handleAdminUpdatePublicationNote(request, env, ctx);
+      // Admin APIs (always returned with no-store, noindex, and security headers)
+      if (pathname.startsWith("/api/admin/")) {
+        let adminRes;
+        if (pathname === "/api/admin/submissions") {
+          adminRes =
+            method !== "GET"
+              ? jsonResponse({ error: "Method not allowed." }, 405)
+              : await handleAdminSubmissions(request, env);
+        } else if (pathname === "/api/admin/insights") {
+          adminRes =
+            method !== "GET"
+              ? jsonResponse({ error: "Method not allowed." }, 405)
+              : await handleAdminInsights(request, env);
+        } else if (pathname === "/api/admin/publish") {
+          adminRes =
+            method !== "POST"
+              ? jsonResponse({ error: "Method not allowed." }, 405)
+              : await handleAdminPublish(request, env, ctx);
+        } else if (pathname === "/api/admin/decline") {
+          adminRes =
+            method !== "POST"
+              ? jsonResponse({ error: "Method not allowed." }, 405)
+              : await handleAdminDecline(request, env);
+        } else if (pathname === "/api/admin/delist") {
+          adminRes =
+            method !== "POST"
+              ? jsonResponse({ error: "Method not allowed." }, 405)
+              : await handleAdminDelist(request, env, ctx);
+        } else if (pathname === "/api/admin/delete") {
+          adminRes =
+            method !== "POST"
+              ? jsonResponse({ error: "Method not allowed." }, 405)
+              : await handleAdminDelete(request, env, ctx);
+        } else if (pathname === "/api/admin/publications") {
+          adminRes =
+            method !== "GET"
+              ? jsonResponse({ error: "Method not allowed." }, 405)
+              : await handleAdminPublications(request, env);
+        } else if (pathname === "/api/admin/publications/add") {
+          adminRes =
+            method !== "POST"
+              ? jsonResponse({ error: "Method not allowed." }, 405)
+              : await handleAdminAddPublication(request, env, ctx);
+        } else if (pathname === "/api/admin/publications/rename") {
+          adminRes =
+            method !== "POST"
+              ? jsonResponse({ error: "Method not allowed." }, 405)
+              : await handleAdminRenamePublication(request, env, ctx);
+        } else if (pathname === "/api/admin/publications/remove") {
+          adminRes =
+            method !== "POST"
+              ? jsonResponse({ error: "Method not allowed." }, 405)
+              : await handleAdminRemovePublication(request, env, ctx);
+        } else if (pathname === "/api/admin/publications/consolidate") {
+          adminRes =
+            method !== "POST"
+              ? jsonResponse({ error: "Method not allowed." }, 405)
+              : await handleAdminConsolidatePublication(request, env, ctx);
+        } else if (pathname === "/api/admin/publications/note") {
+          adminRes =
+            method !== "POST"
+              ? jsonResponse({ error: "Method not allowed." }, 405)
+              : await handleAdminUpdatePublicationNote(request, env, ctx);
+        } else {
+          adminRes = jsonResponse({ error: "Not found." }, 404);
+        }
+        return withAdminSecurityHeaders(adminRes);
       }
 
       if (pathname.startsWith("/api/")) {
         return jsonResponse({ error: "Not found." }, 404);
+      }
+
+      // Protect /admin and /admin/* HTML shell before serving static assets
+      if (pathname === "/admin" || pathname.startsWith("/admin/")) {
+        const pageGate = await checkAdminPageAccess(request, env);
+        if (!pageGate.allowed) {
+          return pageGate.response;
+        }
+        if (env.ASSETS) {
+          const assetRes = await env.ASSETS.fetch(request);
+          return withAdminSecurityHeaders(assetRes);
+        }
+        return withAdminSecurityHeaders(new Response("Not found", { status: 404 }));
       }
 
       // Dynamic Story & Constellation HTML pages (SEO + OpenGraph + instant SSR)

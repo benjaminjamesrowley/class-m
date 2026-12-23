@@ -43,9 +43,23 @@
   const selectedVenues = []; // { name: string, isCustom: boolean }
   const DRAFT_KEY = "classm_submission_draft_v1";
 
+  function generateDraftId() {
+    try {
+      if (window.crypto && typeof window.crypto.randomUUID === "function") {
+        return window.crypto.randomUUID();
+      }
+    } catch {
+      // Fallback below
+    }
+    return `draft-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  }
+
+  let clientDraftId = generateDraftId();
+
   function saveDraft() {
     try {
       const draft = {
+        clientDraftId,
         title: titleInput.value,
         authorName: authorNameInput.value,
         email: emailInput.value,
@@ -66,6 +80,7 @@
   }
 
   function clearDraft() {
+    clientDraftId = generateDraftId();
     try {
       window.sessionStorage.removeItem(DRAFT_KEY);
     } catch {
@@ -86,6 +101,9 @@
       const draft = JSON.parse(raw);
       if (!draft || typeof draft !== "object") return false;
 
+      if (typeof draft.clientDraftId === "string" && draft.clientDraftId.trim()) {
+        clientDraftId = draft.clientDraftId.trim();
+      }
       if (typeof draft.title === "string") titleInput.value = draft.title;
       if (typeof draft.authorName === "string") authorNameInput.value = draft.authorName;
       if (typeof draft.email === "string") emailInput.value = draft.email;
@@ -128,8 +146,6 @@
       return true;
     } catch {
       return false;
-    } finally {
-      clearDraft();
     }
   }
 
@@ -451,6 +467,7 @@
     const promoCode = promoCodeInput ? promoCodeInput.value.trim() : "";
 
     const payload = {
+      clientDraftId,
       title,
       authorName,
       email,
@@ -471,6 +488,9 @@
     submitBtn.disabled = true;
     submitBtn.textContent = promoCode ? "VERIFYING PROMO CODE..." : "INITIALIZING CHECKOUT...";
 
+    // Persist draft + clientDraftId BEFORE calling the server so even a browser crash or Back tap reuses the same draft ID
+    saveDraft();
+
     try {
       const response = await fetch("/api/create-checkout", {
         method: "POST",
@@ -486,6 +506,18 @@
         );
       }
 
+      if (data.alreadyPaid) {
+        clearDraft();
+        showStatus(
+          data.message ||
+            "Payment for this story has already been received and it is in our editorial queue. You have not been charged again.",
+          "success"
+        );
+        submitBtn.disabled = false;
+        submitBtn.textContent = originalLabel;
+        return;
+      }
+
       if (data.freeSubmission && data.redirectUrl) {
         clearDraft();
         window.location.href = data.redirectUrl;
@@ -499,8 +531,6 @@
         );
       }
 
-      // Preserve form state in sessionStorage only across the Stripe redirect
-      saveDraft();
       window.location.href = data.checkoutUrl;
     } catch (err) {
       showStatus(err.message, "error");
