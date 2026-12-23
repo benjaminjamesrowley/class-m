@@ -12,7 +12,6 @@
   const constellationsToggle = document.getElementById("constellations-toggle");
   const constellationsDrawer = document.getElementById("constellations-drawer");
   const drawerCloseBtn = document.getElementById("drawer-close-btn");
-  const randomStarBtn = document.getElementById("random-star-btn");
   const zoomInBtn = document.getElementById("zoom-in-btn");
   const zoomOutBtn = document.getElementById("zoom-out-btn");
   const welcomeOpenBtn = document.getElementById("welcome-open-btn");
@@ -1870,14 +1869,6 @@
     event.preventDefault();
     closeStoryOverlay({ pushHistory: false });
     applyFilter({ genres: [], venues: [], venueMode: "all", author: "" }, { autoFocus: false });
-  });
-
-  randomStarBtn.addEventListener("click", () => {
-    const pool = getMatchingStories();
-    const list = pool.length ? pool : stories;
-    if (!list.length) return;
-    const pick = list[Math.floor(Math.random() * list.length)];
-    openStoryOverlay(pick);
   });
 
   zoomInBtn.addEventListener("click", () => {

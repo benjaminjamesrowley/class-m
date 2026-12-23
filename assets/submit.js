@@ -154,18 +154,18 @@
     clearDraft();
     if (urlParams.get("promo") === "1") {
       showStatus(
-        "Promo code accepted! Your story has been submitted for free and is now in the editorial queue. We'll email you as soon as your star is live in the sky.",
+        "Your story has been submitted and is now in the editorial queue. We'll email you as soon as it has been published, or if we have anything to clarify first. Please note, because we manually check every submission, it may take up to two weeks before you hear from us.",
         "success"
       );
     } else {
       showStatus(
-        "Transmission received! Your $3 payment went through and your story is now in the editorial queue. We'll email you as soon as your star is live in the sky.",
+        "Your story has been submitted and is now in the editorial queue. We'll email you as soon as it has been published, or if we have anything to clarify first. Please note, because we manually check every submission, it may take up to two weeks before you hear from us.",
         "success"
       );
     }
   } else if (returnStatus === "cancelled") {
     showStatus(
-      "Checkout was cancelled — nothing was charged. Your draft has been restored below so you can review and try again anytime.",
+      "Something went wrong during the payment process. You have not been charged. Your draft has been restored below so you can review and try again.",
       "error"
     );
   }
@@ -482,7 +482,7 @@
       if (!response.ok) {
         throw new Error(
           data.error ||
-            "Submission endpoint is not active yet. Deploy to Cloudflare Workers (or run `npm run cf:dev` with env vars) to process submissions."
+            "ADMIN ERROR. If you see this message, please email admin@class-m-lit.com. Submission endpoint is not active yet. Deploy to Cloudflare Workers (or run `npm run cf:dev` with env vars) to process submissions."
         );
       }
 
@@ -495,7 +495,7 @@
       if (!data.checkoutUrl) {
         throw new Error(
           data.error ||
-            "Checkout endpoint is not active yet. Deploy to Cloudflare Workers (or run `npm run cf:dev` with Stripe env vars) to process live $3 payments."
+            "ADMIN ERROR. If you see this message, please email admin@class-m-lit.com. Checkout endpoint is not active yet. Deploy to Cloudflare Workers (or run `npm run cf:dev` with Stripe env vars) to process live payments."
         );
       }
 

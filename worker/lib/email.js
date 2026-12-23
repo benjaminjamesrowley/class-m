@@ -251,7 +251,6 @@ export function buildSubmissionConfirmationEmail({
     </p>
     <p style="margin:0;font-family:${FONT_READING};font-size:15px;line-height:1.68;color:${COLORS.inkMuted};font-style:italic;">
       By submitting this story, you granted CLASS-M indefinite archival and publishing rights to your work. You retain full ownership and copyright.
-      If you ever publish your story elsewhere, please credit CLASS-M. You can ask us to delist your story at any time by emailing ${renderMailtoLink(DEFAULT_CONTACT_EMAIL)}.
     </p>
     ${renderActionButton("EXPLORE THE STARFIELD →", safeSiteUrl)}`;
 
@@ -281,7 +280,7 @@ export function buildSubmissionConfirmationEmail({
     "",
     "Because we manually check every submission, it may take up to two weeks before your story is visible on our site. We will send you another email once it's live, or if there are any issues to sort out first.",
     "",
-    `By submitting this story, you granted CLASS-M indefinite archival and publishing rights to your work. You retain full ownership and copyright. If you ever publish your story elsewhere, please credit CLASS-M. You can ask us to delist your story at any time by emailing ${DEFAULT_CONTACT_EMAIL}.`,
+    `By submitting this story, you granted CLASS-M indefinite archival and publishing rights to your work. You retain full ownership and copyright.`,
     "",
     `Explore the starfield: ${safeSiteUrl}`,
     replyTo ? `Questions? Reply to ${replyTo}` : null,
@@ -514,9 +513,9 @@ export function buildPendingReminderEmail({
   const subject = `Finish your submission: "${storyTitle}" — CLASS-M`;
   const preheader = `Your draft "${storyTitle}" is saved—complete payment within 7 days to send it to our editorial queue.`;
 
-  const ctaLabel = hasDirectResume ? "COMPLETE PAYMENT →" : "RETURN TO SUBMISSION FORM →";
+  const ctaLabel = hasDirectResume ? "COMPLETE SUBMISSION →" : "RETURN TO SUBMISSION FORM →";
   const resumeNoteHtml = hasDirectResume
-    ? `Your story, bio, and rejection details are already saved—click below to pick up right at payment without re-entering anything.`
+    ? `Your story, bio, and rejection details are already saved—click below to pick up where you left off.`
     : `You can return to our submission page anytime to finish submitting your story.`;
 
   const bodyHtml = `
@@ -524,7 +523,7 @@ export function buildPendingReminderEmail({
       Dear ${escapeHtml(name)},
     </p>
     <p style="margin:0 0 16px 0;font-family:${FONT_READING};font-size:16px;line-height:1.72;color:${COLORS.inkProse};">
-      It looks like you started submitting <strong style="color:${COLORS.inkPrimary};">&ldquo;${escapeHtml(storyTitle)}&rdquo;</strong> to CLASS-M a couple of days ago, but payment wasn&rsquo;t completed—so your story hasn&rsquo;t entered our editorial queue yet.
+      It looks like you started submitting <strong style="color:${COLORS.inkPrimary};">&ldquo;${escapeHtml(storyTitle)}&rdquo;</strong> to CLASS-M a couple of days ago, but payment wasn&rsquo;t completed, so your story hasn&rsquo;t entered our editorial queue yet.
     </p>
     ${renderMetadataRows(metaRows)}
     <p style="margin:0 0 16px 0;font-family:${FONT_READING};font-size:16px;line-height:1.72;color:${COLORS.inkProse};">
@@ -532,7 +531,7 @@ export function buildPendingReminderEmail({
     </p>
     ${renderActionButton(ctaLabel, safeResumeUrl)}
     <p style="margin:22px 0 0 0;font-family:${FONT_READING};font-size:15px;line-height:1.68;color:${COLORS.inkMuted};font-style:italic;">
-      If you&rsquo;ve decided not to submit, no action is needed—this unfinished draft will be automatically deleted in 7 days. If you ran into any issue at checkout, feel free to reach out to ${renderMailtoLink(DEFAULT_CONTACT_EMAIL)}.
+      If you&rsquo;ve decided not to submit, no action is needed — your unfinished submission will be automatically deleted from our records in 7 days. If you ran into any issue at checkout, feel free to reach out to ${renderMailtoLink(DEFAULT_CONTACT_EMAIL)}.
     </p>`;
 
   const html = renderEmailShell({
@@ -550,17 +549,17 @@ export function buildPendingReminderEmail({
     "",
     `Dear ${name},`,
     "",
-    `It looks like you started submitting "${storyTitle}" to CLASS-M a couple of days ago, but payment wasn't completed—so your story hasn't entered our editorial queue yet.`,
+    `It looks like you started submitting "${storyTitle}" to CLASS-M a couple of days ago, but payment wasn't completed, so your story hasn't entered our editorial queue yet.`,
     "",
     `Story: ${storyTitle}`,
     wordCount ? `Length: ${wordCount} words` : null,
     refCode ? `Reference: ${refCode}` : null,
     "",
     hasDirectResume
-      ? `Your story, bio, and rejection details are already saved. Complete payment here: ${safeResumeUrl}`
+      ? `Your story, bio, and rejection details are already saved — pick up where you left off here: ${safeResumeUrl}`
       : `Return to submit your story here: ${safeResumeUrl}`,
     "",
-    `If you've decided not to submit, no action is needed—this unfinished draft will be automatically deleted in 7 days. If you ran into any issue at checkout, feel free to email ${DEFAULT_CONTACT_EMAIL}.`,
+    `If you've decided not to submit, no action is needed — your unfinished submission will be automatically deleted from our records in 7 days. If you ran into any issue at checkout, feel free to reach out to ${DEFAULT_CONTACT_EMAIL}.`,
     "",
     `CLASS-M: ${safeSiteUrl}`,
     replyTo ? `Questions? Reply to ${replyTo}` : null,

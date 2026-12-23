@@ -21,8 +21,8 @@ pageTitle: Submit a Story
     <h1>Submit a Rejected Story</h1>
     <p class="form-hint" style="margin-bottom: 24px;">
       Stories must be <strong>{{ site.maxWordCount }} words or fewer</strong> and have been rejected by at least
-      <strong>{{ site.minRejections }} publications</strong>. After a quick editorial check, we'll place your
-      star in the sky and email you your direct link.
+      <strong>{{ site.minRejections }} publications</strong>. After an editorial check, we'll place your
+      star in the sky and email you your direct link. (Please note, because we manually check every submission, it may take up to two weeks before your story is visible on our site.)
     </p>
 
     <div id="submit-status" class="form-status" hidden></div>
@@ -36,7 +36,7 @@ pageTitle: Submit a Story
     >
       <div class="form-field">
         <label for="story-title" class="form-label">Story Title *</label>
-        <input id="story-title" name="title" type="text" class="retro-input" required maxlength="140" placeholder="e.g. The Telemetry of Small Regrets">
+        <input id="story-title" name="title" type="text" class="retro-input" required maxlength="140" placeholder="Please Write in Title Case">
       </div>
 
       <div class="form-grid">
@@ -47,18 +47,18 @@ pageTitle: Submit a Story
 
         <div class="form-field">
           <label for="author-email" class="form-label">Email Address (Private) *</label>
-          <input id="author-email" name="email" type="email" class="retro-input" required placeholder="Never shown publicly — used to notify you when live">
+          <input id="author-email" name="email" type="email" class="retro-input" required placeholder="Never shown publicly">
         </div>
       </div>
 
       <div class="form-grid">
         <div class="form-field">
           <label for="author-bio" class="form-label">Short Bio (Optional)</label>
-          <input id="author-bio" name="authorBio" type="text" class="retro-input" maxlength="280" placeholder="1–2 sentences shown beneath your story">
+          <input id="author-bio" name="authorBio" type="text" class="retro-input" maxlength="280" placeholder="Please keep bios to 1-2 sentences">
         </div>
 
         <div class="form-field">
-          <label for="author-website" class="form-label">Website or Substack URL (Optional)</label>
+          <label for="author-website" class="form-label">Website (Optional)</label>
           <input id="author-website" name="authorWebsite" type="url" class="retro-input" placeholder="https://...">
         </div>
       </div>
@@ -160,7 +160,7 @@ pageTitle: Submit a Story
       <div class="form-field">
         <label for="promo-code" class="form-label">Promo Code (Optional)</label>
         <input id="promo-code" name="promoCode" type="text" class="retro-input" maxlength="40" autocomplete="off" placeholder="Have a free submission code? Enter it here">
-        <span class="form-hint">Valid promo codes waive the ${{ site.submissionFeeUsd }} fee and send your story straight to the editorial queue.</span>
+        <span class="form-hint">Valid promo codes waive the submission fee and send your story straight to the editorial queue.</span>
       </div>
 
       <!-- Confirmations -->
