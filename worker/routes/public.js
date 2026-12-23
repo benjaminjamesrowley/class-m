@@ -1,20 +1,32 @@
 import siteConfig from "../../src/_data/site.json" with { type: "json" };
 import {
-  buildEtag,
-  CDN_BYPASS_CACHE,
-  CLIENT_REVALIDATE_CACHE,
+  CACHE_POLICIES,
+  buildCacheControlHeader,
   getCachedResponse,
-  getDataVersion,
-  ifNoneMatchMatches,
-  notModifiedResponse,
   putCachedResponse,
-  withClientCacheHeaders,
+  withPublicCacheHeaders,
 } from "../lib/cache.js";
+import { lookupConstellationStats } from "../lib/facets.js";
 import { escapeHtml, sanitizeHttpUrl } from "../lib/markdown.js";
 import { getActivePublicationNames, getPublicationNotesMap } from "../lib/publications.js";
-import { jsonResponse, parseJsonArray, slugify, storyRowToDetail, storyRowToSummary } from "../lib/utils.js";
+import {
+  jsonResponse,
+  normalizeDbIso,
+  parseJsonArray,
+  slugify,
+  storyRowToDetail,
+  storyRowToSummary,
+} from "../lib/utils.js";
 
-function renderStatusDocument({ title, eyebrow, heading, body, noIndex = false, status = 200, etag = "" }) {
+function renderStatusDocument({
+  title,
+  eyebrow,
+  heading,
+  body,
+  noIndex = false,
+  status = 200,
+  cachePolicy = null,
+}) {
   const siteName = siteConfig.name || "CLASS-M";
   const html = `<!DOCTYPE html>
 <html lang="en">
@@ -56,12 +68,8 @@ function renderStatusDocument({ title, eyebrow, heading, body, noIndex = false, 
 
   const headers = {
     "Content-Type": "text/html; charset=utf-8",
-    "Cache-Control": status === 410 ? CLIENT_REVALIDATE_CACHE : "no-store",
-    "Cloudflare-CDN-Cache-Control": CDN_BYPASS_CACHE,
+    "Cache-Control": cachePolicy ? buildCacheControlHeader(cachePolicy) : "no-store",
   };
-  if (etag && status === 410) {
-    headers.ETag = etag;
-  }
 
   return new Response(html, {
     status,
@@ -138,6 +146,7 @@ function applyShellRewriter(assetResponse, options) {
     initialGenreSlug = "",
     initialVenueSlug = "",
     initialAuthorId = "",
+    cachePolicy = CACHE_POLICIES.story,
   } = options;
 
   const siteName = siteConfig.name || "CLASS-M";
@@ -244,8 +253,7 @@ function applyShellRewriter(assetResponse, options) {
   const transformed = rewriter.transform(assetResponse);
   const headers = new Headers(transformed.headers);
   headers.set("Content-Type", "text/html; charset=utf-8");
-  headers.set("Cache-Control", CLIENT_REVALIDATE_CACHE);
-  headers.set("Cloudflare-CDN-Cache-Control", CDN_BYPASS_CACHE);
+  headers.set("Cache-Control", buildCacheControlHeader(cachePolicy));
 
   return new Response(transformed.body, {
     status: 200,
@@ -253,8 +261,74 @@ function applyShellRewriter(assetResponse, options) {
   });
 }
 
+function buildCompactCatalogPayload(rows, publicationNotes) {
+  const genreDict = [];
+  const genreIdxBySlug = new Map();
+  const venueDict = [];
+  const venueIdxBySlug = new Map();
+  const authorDict = [];
+  const authorIdxById = new Map();
+
+  const stories = [];
+
+  for (const row of rows || []) {
+    const authorId = String(row.author_id || "");
+    const authorName = String(row.author_name || "");
+    let aIdx = authorIdxById.get(authorId);
+    if (aIdx === undefined) {
+      aIdx = authorDict.length;
+      authorIdxById.set(authorId, aIdx);
+      authorDict.push([authorId, authorName]);
+    }
+
+    const gIndices = [];
+    for (const rawG of parseJsonArray(row.genres_json)) {
+      const name = String(rawG || "").trim();
+      const gSlug = slugify(name);
+      if (!gSlug) continue;
+      let idx = genreIdxBySlug.get(gSlug);
+      if (idx === undefined) {
+        idx = genreDict.length;
+        genreIdxBySlug.set(gSlug, idx);
+        genreDict.push([name, gSlug]);
+      }
+      gIndices.push(idx);
+    }
+
+    const vIndices = [];
+    for (const rawV of parseJsonArray(row.rejected_by_json)) {
+      const name = String(rawV || "").trim();
+      const vSlug = slugify(name);
+      if (!vSlug) continue;
+      let idx = venueIdxBySlug.get(vSlug);
+      if (idx === undefined) {
+        idx = venueDict.length;
+        venueIdxBySlug.set(vSlug, idx);
+        venueDict.push([name, vSlug]);
+      }
+      vIndices.push(idx);
+    }
+
+    const dateIso = normalizeDbIso(row.display_date || row.published_at || row.created_at || "");
+    const wordCount = Number(row.word_count) || 0;
+
+    stories.push([row.slug, row.title, aIdx, dateIso, wordCount, gIndices, vIndices]);
+  }
+
+  return {
+    v: 2,
+    total: stories.length,
+    genres: genreDict,
+    venues: venueDict,
+    authors: authorDict,
+    stories,
+    publicationNotes,
+  };
+}
+
 // =========================================================================
-// GET /api/stories — Lightweight metadata-only catalog (scales to 10k+ stars)
+// GET /api/stories — Lightweight metadata-only catalog (zero D1 reads on hit!)
+// Supports `?v=2` dictionary-encoded format (~70% smaller + zero Worker date formatting).
 // =========================================================================
 export async function handleGetStories(request, env, ctx) {
   if (!env.DB) {
@@ -262,14 +336,11 @@ export async function handleGetStories(request, env, ctx) {
   }
 
   const url = new URL(request.url);
-  const version = await getDataVersion(env);
-  const etag = buildEtag(version, "stories");
-  if (ifNoneMatchMatches(request, etag)) {
-    return notModifiedResponse(etag);
-  }
+  const compact = url.searchParams.get("v") === "2";
+  const cachePath = compact ? "/api/stories?v=2" : "/api/stories";
 
-  const cached = await getCachedResponse(url.origin, "/api/stories", version);
-  if (cached) return withClientCacheHeaders(cached, etag);
+  const cached = await getCachedResponse(url.origin, cachePath);
+  if (cached) return withPublicCacheHeaders(cached, CACHE_POLICIES.catalog);
 
   const [storiesRes, publicationNotes] = await Promise.all([
     env.DB.prepare(
@@ -285,11 +356,18 @@ export async function handleGetStories(request, env, ctx) {
     getPublicationNotesMap(env),
   ]);
 
-  const stories = (storiesRes.results || []).map(storyRowToSummary);
-  const response = jsonResponse({ stories, total: stories.length, publicationNotes }, 200);
+  const rows = storiesRes.results || [];
+  const payload = compact
+    ? buildCompactCatalogPayload(rows, publicationNotes)
+    : {
+        stories: rows.map(storyRowToSummary),
+        total: rows.length,
+        publicationNotes,
+      };
 
-  putCachedResponse(url.origin, "/api/stories", response, ctx, version);
-  return withClientCacheHeaders(response, etag);
+  const response = jsonResponse(payload, 200);
+  putCachedResponse(url.origin, cachePath, response, ctx, CACHE_POLICIES.catalog);
+  return withPublicCacheHeaders(response, CACHE_POLICIES.catalog);
 }
 
 // =========================================================================
@@ -303,21 +381,23 @@ export async function handleGetStoryBySlug(request, env, ctx, rawSlug) {
   const slug = slugify(decodeURIComponent(rawSlug || ""));
   if (!slug) {
     return jsonResponse({ error: "Story not found." }, 404, {
-      "Cache-Control": "no-store",
-      "Cloudflare-CDN-Cache-Control": CDN_BYPASS_CACHE,
+      "Cache-Control": buildCacheControlHeader(CACHE_POLICIES.notFound),
     });
   }
 
   const url = new URL(request.url);
   const cachePath = `/api/stories/${encodeURIComponent(slug)}`;
-  const version = await getDataVersion(env);
-  const etag = buildEtag(version, `story-api-${slug}`);
-  if (ifNoneMatchMatches(request, etag)) {
-    return notModifiedResponse(etag);
-  }
 
-  const cached = await getCachedResponse(url.origin, cachePath, version);
-  if (cached) return withClientCacheHeaders(cached, etag);
+  const cached = await getCachedResponse(url.origin, cachePath);
+  if (cached) {
+    const policy =
+      cached.status === 404
+        ? CACHE_POLICIES.notFound
+        : cached.status === 410
+          ? CACHE_POLICIES.delisted
+          : CACHE_POLICIES.story;
+    return withPublicCacheHeaders(cached, policy);
+  }
 
   const row = await env.DB.prepare(
     `SELECT s.slug, s.title, s.status, s.author_id,
@@ -338,32 +418,28 @@ export async function handleGetStoryBySlug(request, env, ctx, rawSlug) {
     .first();
 
   if (!row) {
-    return jsonResponse({ error: "Story not found." }, 404, {
-      "Cache-Control": "no-store",
-      "Cloudflare-CDN-Cache-Control": CDN_BYPASS_CACHE,
-    });
+    const notFound = jsonResponse({ error: "Story not found." }, 404);
+    putCachedResponse(url.origin, cachePath, notFound, ctx, CACHE_POLICIES.notFound);
+    return withPublicCacheHeaders(notFound, CACHE_POLICIES.notFound);
   }
 
   if (row.status === "delisted") {
-    return jsonResponse(
+    const gone = jsonResponse(
       { delisted: true, slug, message: "This story has been delisted from the Class-M archive." },
-      410,
-      {
-        "Cache-Control": CLIENT_REVALIDATE_CACHE,
-        "Cloudflare-CDN-Cache-Control": CDN_BYPASS_CACHE,
-        ETag: etag,
-      }
+      410
     );
+    putCachedResponse(url.origin, cachePath, gone, ctx, CACHE_POLICIES.delisted);
+    return withPublicCacheHeaders(gone, CACHE_POLICIES.delisted);
   }
 
   const detail = storyRowToDetail(row);
   const response = jsonResponse(detail, 200);
-  putCachedResponse(url.origin, cachePath, response, ctx, version);
-  return withClientCacheHeaders(response, etag);
+  putCachedResponse(url.origin, cachePath, response, ctx, CACHE_POLICIES.story);
+  return withPublicCacheHeaders(response, CACHE_POLICIES.story);
 }
 
 // =========================================================================
-// GET /api/stories/batch?slugs=a,b,c — Batched story detail prefetch (max 20)
+// GET /api/stories/batch?slugs=a,b,c — Edge-cached batched story detail prefetch
 // =========================================================================
 const MAX_BATCH_SLUGS = 20;
 
@@ -385,19 +461,13 @@ export async function handleGetStoriesBatch(request, env, ctx) {
     .slice(0, MAX_BATCH_SLUGS)
     .sort();
 
-  const version = await getDataVersion(env);
-  const etag = buildEtag(version, `batch-${uniqueSlugs.join(",") || "empty"}`);
-  if (ifNoneMatchMatches(request, etag)) {
-    return notModifiedResponse(etag);
+  if (!uniqueSlugs.length) {
+    return withPublicCacheHeaders(jsonResponse({ stories: {} }, 200), CACHE_POLICIES.batch);
   }
 
-  if (!uniqueSlugs.length) {
-    return jsonResponse({ stories: {} }, 200, {
-      "Cache-Control": CLIENT_REVALIDATE_CACHE,
-      "Cloudflare-CDN-Cache-Control": CDN_BYPASS_CACHE,
-      ETag: etag,
-    });
-  }
+  const cachePath = `/api/stories/batch?slugs=${uniqueSlugs.map(encodeURIComponent).join(",")}`;
+  const cached = await getCachedResponse(url.origin, cachePath);
+  if (cached) return withPublicCacheHeaders(cached, CACHE_POLICIES.batch);
 
   const placeholders = uniqueSlugs.map(() => "?").join(", ");
   const { results } = await env.DB.prepare(
@@ -421,15 +491,9 @@ export async function handleGetStoriesBatch(request, env, ctx) {
     storiesBySlug[row.slug] = storyRowToDetail(row);
   }
 
-  return jsonResponse(
-    { stories: storiesBySlug },
-    200,
-    {
-      "Cache-Control": CLIENT_REVALIDATE_CACHE,
-      "Cloudflare-CDN-Cache-Control": CDN_BYPASS_CACHE,
-      ETag: etag,
-    }
-  );
+  const response = jsonResponse({ stories: storiesBySlug }, 200);
+  putCachedResponse(url.origin, cachePath, response, ctx, CACHE_POLICIES.batch);
+  return withPublicCacheHeaders(response, CACHE_POLICIES.batch);
 }
 
 // =========================================================================
@@ -438,19 +502,14 @@ export async function handleGetStoriesBatch(request, env, ctx) {
 export async function handleGetPublications(request, env, ctx) {
   const url = new URL(request.url);
   const cachePath = "/api/publications";
-  const version = await getDataVersion(env);
-  const etag = buildEtag(version, "publications");
-  if (ifNoneMatchMatches(request, etag)) {
-    return notModifiedResponse(etag);
-  }
 
-  const cached = await getCachedResponse(url.origin, cachePath, version);
-  if (cached) return withClientCacheHeaders(cached, etag);
+  const cached = await getCachedResponse(url.origin, cachePath);
+  if (cached) return withPublicCacheHeaders(cached, CACHE_POLICIES.publications);
 
   const merged = await getActivePublicationNames(env);
   const response = jsonResponse(merged, 200);
-  putCachedResponse(url.origin, cachePath, response, ctx, version);
-  return withClientCacheHeaders(response, etag);
+  putCachedResponse(url.origin, cachePath, response, ctx, CACHE_POLICIES.publications);
+  return withPublicCacheHeaders(response, CACHE_POLICIES.publications);
 }
 
 // =========================================================================
@@ -467,6 +526,7 @@ export async function handleStoryPage(request, env, ctx, rawSlug) {
       body: "We could not locate a story at this address in the Class-M archive.",
       noIndex: true,
       status: 404,
+      cachePolicy: CACHE_POLICIES.notFound,
     });
   }
 
@@ -487,14 +547,16 @@ export async function handleStoryPage(request, env, ctx, rawSlug) {
     });
   }
 
-  const version = await getDataVersion(env);
-  const etag = buildEtag(version, `story-page-${slug}`);
-  if (ifNoneMatchMatches(request, etag)) {
-    return notModifiedResponse(etag);
+  const cached = await getCachedResponse(url.origin, canonicalPath);
+  if (cached) {
+    const policy =
+      cached.status === 404
+        ? CACHE_POLICIES.notFound
+        : cached.status === 410
+          ? CACHE_POLICIES.delisted
+          : CACHE_POLICIES.story;
+    return withPublicCacheHeaders(cached, policy);
   }
-
-  const cached = await getCachedResponse(url.origin, canonicalPath, version);
-  if (cached) return withClientCacheHeaders(cached, etag);
 
   const row = await env.DB.prepare(
     `SELECT s.slug, s.title, s.status, s.author_id,
@@ -515,26 +577,31 @@ export async function handleStoryPage(request, env, ctx, rawSlug) {
     .first();
 
   if (!row) {
-    return renderStatusDocument({
+    const notFound = renderStatusDocument({
       title: "Star Not Found",
       eyebrow: "SIGNAL LOST // 404",
       heading: "No Star at These Coordinates",
       body: "We could not locate a story at this address in the Class-M archive.",
       noIndex: true,
       status: 404,
+      cachePolicy: CACHE_POLICIES.notFound,
     });
+    putCachedResponse(url.origin, canonicalPath, notFound, ctx, CACHE_POLICIES.notFound);
+    return notFound;
   }
 
   if (row.status === "delisted") {
-    return renderStatusDocument({
+    const gone = renderStatusDocument({
       title: "Story Delisted",
       eyebrow: "TRANSMISSION ARCHIVED // SIGNAL LOST",
       heading: "This Story Has Been Delisted",
       body: `The story previously located at this address has been delisted and is no longer part of the ${siteConfig.name || "CLASS-M"} archive.`,
       noIndex: true,
       status: 410,
-      etag,
+      cachePolicy: CACHE_POLICIES.delisted,
     });
+    putCachedResponse(url.origin, canonicalPath, gone, ctx, CACHE_POLICIES.delisted);
+    return gone;
   }
 
   const story = storyRowToDetail(row);
@@ -547,14 +614,16 @@ export async function handleStoryPage(request, env, ctx, rawSlug) {
     ogType: "article",
     canonicalUrl: `${siteUrl}${canonicalPath}`,
     initialStory: story,
+    cachePolicy: CACHE_POLICIES.story,
   });
 
-  putCachedResponse(url.origin, canonicalPath, response, ctx, version);
-  return withClientCacheHeaders(response, etag);
+  putCachedResponse(url.origin, canonicalPath, response, ctx, CACHE_POLICIES.story);
+  return response;
 }
 
 // =========================================================================
 // GET /constellation/(genre|rejected-by|author)/:slug/
+// Uses indexed join tables (submission_genres / submission_publications) and caches 404s.
 // =========================================================================
 export async function handleConstellationPage(request, env, ctx, type, rawParam) {
   const url = new URL(request.url);
@@ -568,14 +637,11 @@ export async function handleConstellationPage(request, env, ctx, type, rawParam)
     return Response.redirect(`${url.origin}${canonicalPath}${url.search}`, 301);
   }
 
-  const version = await getDataVersion(env);
-  const etag = buildEtag(version, `constellation-${type}-${param}`);
-  if (ifNoneMatchMatches(request, etag)) {
-    return notModifiedResponse(etag);
+  const cached = await getCachedResponse(url.origin, canonicalPath);
+  if (cached) {
+    const policy = cached.status === 404 ? CACHE_POLICIES.notFound : CACHE_POLICIES.constellation;
+    return withPublicCacheHeaders(cached, policy);
   }
-
-  const cached = await getCachedResponse(url.origin, canonicalPath, version);
-  if (cached) return withClientCacheHeaders(cached, etag);
 
   let displayName = param
     .split("-")
@@ -605,19 +671,10 @@ export async function handleConstellationPage(request, env, ctx, type, rawParam)
           }
         }
       } else {
-        const col = type === "genre" ? "genres_json" : "rejected_by_json";
-        const { results } = await env.DB.prepare(
-          `SELECT ${col} AS list_json FROM submissions WHERE status = 'published'`
-        ).all();
-        for (const row of results || []) {
-          const items = parseJsonArray(row.list_json);
-          for (const item of items) {
-            if (slugify(item) === param) {
-              displayName = item;
-              count += 1;
-              break;
-            }
-          }
+        const stats = await lookupConstellationStats(env, type, param);
+        count = stats.count;
+        if (stats.displayName) {
+          displayName = stats.displayName;
         }
       }
     } catch (err) {
@@ -632,14 +689,17 @@ export async function handleConstellationPage(request, env, ctx, type, rawParam)
     }
 
     if (count === 0) {
-      return renderStatusDocument({
+      const notFound = renderStatusDocument({
         title: "Constellation Not Found",
         eyebrow: "SIGNAL LOST // 404",
         heading: "No Constellation at These Coordinates",
         body: "There are currently no published stories matching this constellation in the Class-M archive.",
         noIndex: true,
         status: 404,
+        cachePolicy: CACHE_POLICIES.notFound,
       });
+      putCachedResponse(url.origin, canonicalPath, notFound, ctx, CACHE_POLICIES.notFound);
+      return notFound;
     }
   }
 
@@ -673,8 +733,9 @@ export async function handleConstellationPage(request, env, ctx, type, rawParam)
     initialGenreSlug: type === "genre" ? param : "",
     initialVenueSlug: type === "rejected-by" ? param : "",
     initialAuthorId: type === "author" ? param : "",
+    cachePolicy: CACHE_POLICIES.constellation,
   });
 
-  putCachedResponse(url.origin, canonicalPath, response, ctx, version);
-  return withClientCacheHeaders(response, etag);
+  putCachedResponse(url.origin, canonicalPath, response, ctx, CACHE_POLICIES.constellation);
+  return response;
 }

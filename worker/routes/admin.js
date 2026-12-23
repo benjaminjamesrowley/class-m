@@ -6,7 +6,9 @@ import {
   sendAuthorDelistedEmail,
   sendAuthorLiveEmail,
 } from "../lib/email.js";
+import { buildFacetDeleteStatements, buildFacetSyncStatements } from "../lib/facets.js";
 import { renderMarkdown } from "../lib/markdown.js";
+import { verifyDraftSafeToDelete } from "../lib/payments.js";
 import {
   addPublication,
   consolidatePublications,
@@ -339,7 +341,7 @@ export async function handleAdminPublish(request, env, ctx) {
   if (!existing) return jsonResponse({ error: "Submission not found." }, 404);
   if (existing.status === "pending_payment") {
     return jsonResponse(
-      { error: 'Unfinished ("Not Submitted") drafts cannot be declined. Use Delete instead.' },
+      { error: 'Unfinished ("Not Submitted") drafts cannot be published until payment is completed.' },
       400
     );
   }
@@ -464,6 +466,7 @@ export async function handleAdminPublish(request, env, ctx) {
     )
   );
 
+  statements.push(...buildFacetSyncStatements(env, id, { genres, rejectedBy }));
   statements.push(bumpDataVersionStatement(env));
   await env.DB.batch(statements);
 
@@ -622,7 +625,7 @@ export async function handleAdminDelist(request, env, ctx) {
   if (!existing) return jsonResponse({ error: "Submission not found." }, 404);
   if (existing.status === "pending_payment") {
     return jsonResponse(
-      { error: 'Unfinished ("Not Submitted") drafts cannot be declined. Use Delete instead.' },
+      { error: 'Unfinished ("Not Submitted") drafts cannot be delisted. Use Delete instead.' },
       400
     );
   }
@@ -693,17 +696,38 @@ export async function handleAdminDelete(request, env, ctx) {
 
   const existing = await env.DB.prepare("SELECT * FROM submissions WHERE id = ?").bind(id).first();
   if (!existing) return jsonResponse({ error: "Submission not found." }, 404);
+
+  // If deleting an unfinished draft, verify/expire any open Stripe session first so it cannot be paid after deletion
   if (existing.status === "pending_payment") {
-    return jsonResponse(
-      { error: 'Unfinished ("Not Submitted") drafts cannot be declined. Use Delete instead.' },
-      400
-    );
+    const siteUrl = (env.SITE_URL || new URL(request.url).origin).replace(/\/+$/, "");
+    const safety = await verifyDraftSafeToDelete(env, existing, { siteUrl });
+    if (safety.action === "reconciled_paid") {
+      return jsonResponse(
+        {
+          error:
+            "Stripe reports this draft was actually paid! It has been moved to Ready to Review instead of deleted.",
+        },
+        409
+      );
+    }
+    if (!safety.safeToDelete) {
+      return jsonResponse(
+        {
+          error:
+            "Could not confirm this draft's Stripe checkout session is closed. Please retry deletion in a moment.",
+        },
+        503
+      );
+    }
   }
 
   const wasOnSite = existing.status === "published" || existing.status === "delisted";
   const slug = slugify(existing.slug || existing.title);
 
-  await env.DB.prepare("DELETE FROM submissions WHERE id = ?").bind(id).run();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM submissions WHERE id = ?").bind(id),
+    ...buildFacetDeleteStatements(env, id),
+  ]);
 
   if (wasOnSite) {
     await bumpDataVersion(env);

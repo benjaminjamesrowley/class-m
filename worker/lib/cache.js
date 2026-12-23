@@ -1,21 +1,53 @@
-// Versioned Edge Cache API & ETag revalidation helpers for public D1-backed endpoints.
+// Edge Cache API & HTTP Cache-Control helpers for public D1-backed endpoints.
 //
-// Why versioned keys + ETag + Cache-Control: no-cache:
-// 1. `caches.default` is local to a single Cloudflare data center (PoP), so calling
-//    `cache.delete()` from `/admin/` only purges the admin's PoP, leaving other PoPs stale.
-// 2. Including D1's `site_meta.data_version` (bumped automatically by SQLite triggers on any
-//    D1 change AND explicitly by admin write handlers) in both the cache key and ETag makes
-//    invalidations instantaneous and global across every PoP and browser.
-// 3. Returning `Cache-Control: no-cache` + `ETag` forces browsers to revalidate on every load
-//    (receiving an instant 304 when nothing changed, or fresh 200 the millisecond D1 updates)
-//    without Cloudflare's default Browser Cache TTL overriding freshness.
+// Design goals for 1,000+ stories/month:
+// 1. ZERO D1 queries on edge cache hits (no per-request `data_version` lookup!).
+// 2. Short, entity-appropriate TTLs + `stale-while-revalidate` so Cloudflare CDN and
+//    `caches.default` absorb traffic globally without flushing every story on each publish.
+// 3. `purgePublicCaches()` deletes the exact edge cache keys written by `putCachedResponse()`
+//    so admin publishes/edits/delists reflect immediately in the admin's PoP, while other
+//    PoPs refresh automatically within 60s (catalog) to 300s (individual pages).
+// 4. Short caching of 404 misses (60s) prevents crawlers from hammering D1.
 
-const DATA_VERSION_KEY = "data_version";
-const SHELL_REVISION = "s2";
-const EDGE_VERSIONED_TTL_SECONDS = 3600;
+const SHELL_REVISION = "s3";
 
-export const CLIENT_REVALIDATE_CACHE = "no-cache";
-export const CDN_BYPASS_CACHE = "no-store";
+export const CACHE_POLICIES = {
+  catalog: {
+    edgeTtlSeconds: 60,
+    browserTtlSeconds: 30,
+    swrSeconds: 300,
+  },
+  story: {
+    edgeTtlSeconds: 300,
+    browserTtlSeconds: 60,
+    swrSeconds: 3600,
+  },
+  batch: {
+    edgeTtlSeconds: 300,
+    browserTtlSeconds: 60,
+    swrSeconds: 3600,
+  },
+  constellation: {
+    edgeTtlSeconds: 300,
+    browserTtlSeconds: 60,
+    swrSeconds: 1800,
+  },
+  publications: {
+    edgeTtlSeconds: 300,
+    browserTtlSeconds: 60,
+    swrSeconds: 1800,
+  },
+  notFound: {
+    edgeTtlSeconds: 60,
+    browserTtlSeconds: 30,
+    swrSeconds: 60,
+  },
+  delisted: {
+    edgeTtlSeconds: 300,
+    browserTtlSeconds: 60,
+    swrSeconds: 3600,
+  },
+};
 
 const BUMP_DATA_VERSION_SQL = `INSERT OR REPLACE INTO site_meta (key, value)
 VALUES (
@@ -29,24 +61,9 @@ function getDefaultCache() {
       return caches.default;
     }
   } catch {
-    // Ignore cache API unavailability
+    // Ignore cache API unavailability (e.g. Node unit tests)
   }
   return null;
-}
-
-export async function getDataVersion(env) {
-  if (!env || !env.DB) return "0";
-  try {
-    const row = await env.DB.prepare(
-      "SELECT value FROM site_meta WHERE key = ?"
-    )
-      .bind(DATA_VERSION_KEY)
-      .first();
-    const val = row && row.value !== undefined && row.value !== null ? String(row.value).trim() : "";
-    return val || "0";
-  } catch {
-    return "0";
-  }
 }
 
 export function bumpDataVersionStatement(env) {
@@ -62,43 +79,20 @@ export async function bumpDataVersion(env) {
   }
 }
 
-export function buildEtag(version, key) {
-  return `W/"${SHELL_REVISION}-v${version}-${key}"`;
+export function buildCacheControlHeader(policy = CACHE_POLICIES.story) {
+  const maxAge = Number(policy.browserTtlSeconds) || 0;
+  const sMaxAge = Number(policy.edgeTtlSeconds) || 60;
+  const swr = Number(policy.swrSeconds) || 0;
+  return swr > 0
+    ? `public, max-age=${maxAge}, s-maxage=${sMaxAge}, stale-while-revalidate=${swr}`
+    : `public, max-age=${maxAge}, s-maxage=${sMaxAge}`;
 }
 
-function normalizeEtagValue(tag) {
-  return String(tag || "").trim().replace(/^W\//i, "");
-}
-
-export function ifNoneMatchMatches(request, etag) {
-  if (!request || !etag) return false;
-  const header = request.headers.get("If-None-Match");
-  if (!header) return false;
-  const target = normalizeEtagValue(etag);
-  return header.split(",").some((candidate) => {
-    const trimmed = candidate.trim();
-    return trimmed === "*" || normalizeEtagValue(trimmed) === target;
-  });
-}
-
-export function notModifiedResponse(etag) {
-  return new Response(null, {
-    status: 304,
-    headers: {
-      ETag: etag,
-      "Cache-Control": CLIENT_REVALIDATE_CACHE,
-      "Cloudflare-CDN-Cache-Control": CDN_BYPASS_CACHE,
-    },
-  });
-}
-
-export function withClientCacheHeaders(response, etag = "") {
+export function withPublicCacheHeaders(response, policy = CACHE_POLICIES.story) {
   const headers = new Headers(response.headers);
-  headers.set("Cache-Control", CLIENT_REVALIDATE_CACHE);
-  headers.set("Cloudflare-CDN-Cache-Control", CDN_BYPASS_CACHE);
-  if (etag) {
-    headers.set("ETag", etag);
-  }
+  headers.set("Cache-Control", buildCacheControlHeader(policy));
+  headers.delete("Cloudflare-CDN-Cache-Control");
+  headers.delete("CDN-Cache-Control");
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -106,34 +100,40 @@ export function withClientCacheHeaders(response, etag = "") {
   });
 }
 
-export function buildCacheKey(origin, path, version = "") {
-  if (version) {
-    return new Request(`${origin}/__cv/${SHELL_REVISION}-${encodeURIComponent(version)}${path}`, {
-      method: "GET",
-    });
-  }
-  return new Request(`${origin}${path}`, { method: "GET" });
+export function buildCacheKey(origin, pathWithQuery) {
+  return new Request(`${origin}/__edge/${SHELL_REVISION}${pathWithQuery}`, {
+    method: "GET",
+  });
 }
 
-export async function getCachedResponse(origin, path, version = "") {
+export async function getCachedResponse(origin, pathWithQuery) {
   const cache = getDefaultCache();
   if (!cache) return null;
   try {
-    return (await cache.match(buildCacheKey(origin, path, version))) || null;
+    return (await cache.match(buildCacheKey(origin, pathWithQuery))) || null;
   } catch {
     return null;
   }
 }
 
-export function putCachedResponse(origin, path, response, ctx, version = "") {
+export function putCachedResponse(
+  origin,
+  pathWithQuery,
+  response,
+  ctx,
+  policy = CACHE_POLICIES.story
+) {
   const cache = getDefaultCache();
-  if (!cache || !response || !response.ok) return;
+  if (!cache || !response) return;
 
-  // Store an immutable versioned copy in the local PoP cache while keeping client responses
-  // set to `no-cache` so browsers always revalidate against the latest D1 data_version.
+  // Cache 200 OK, 404 Not Found (short TTL), and 410 Gone
+  if (response.status !== 200 && response.status !== 404 && response.status !== 410) {
+    return;
+  }
+
   const cloned = response.clone();
   const edgeHeaders = new Headers(cloned.headers);
-  edgeHeaders.set("Cache-Control", `public, max-age=${EDGE_VERSIONED_TTL_SECONDS}`);
+  edgeHeaders.set("Cache-Control", `public, max-age=${Number(policy.edgeTtlSeconds) || 60}`);
   edgeHeaders.delete("Cloudflare-CDN-Cache-Control");
   edgeHeaders.delete("CDN-Cache-Control");
   edgeHeaders.delete("Set-Cookie");
@@ -144,17 +144,20 @@ export function putCachedResponse(origin, path, response, ctx, version = "") {
     headers: edgeHeaders,
   });
 
-  const task = cache.put(buildCacheKey(origin, path, version), edgeResponse).catch(() => {});
+  const task = cache.put(buildCacheKey(origin, pathWithQuery), edgeResponse).catch(() => {});
   if (ctx && typeof ctx.waitUntil === "function") {
     ctx.waitUntil(task);
   }
 }
 
-export async function purgePublicCaches(origin, { slugs = [], includePublications = false } = {}) {
+export async function purgePublicCaches(
+  origin,
+  { slugs = [], includePublications = false } = {}
+) {
   const cache = getDefaultCache();
   if (!cache) return;
 
-  const paths = new Set(["/api/stories"]);
+  const paths = new Set(["/api/stories", "/api/stories?v=2"]);
   for (const slug of slugs) {
     if (!slug) continue;
     const encoded = encodeURIComponent(slug);
@@ -167,8 +170,6 @@ export async function purgePublicCaches(origin, { slugs = [], includePublication
   }
 
   await Promise.all(
-    Array.from(paths).map((path) =>
-      cache.delete(buildCacheKey(origin, path)).catch(() => {})
-    )
+    Array.from(paths).map((path) => cache.delete(buildCacheKey(origin, path)).catch(() => {}))
   );
 }

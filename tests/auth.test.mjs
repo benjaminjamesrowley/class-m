@@ -5,6 +5,7 @@ import {
   authorizeAdminRequest,
   checkAdminPageAccess,
   clearAccessJwksCache,
+  pruneExpiredAuthRateLimits,
   verifyCloudflareAccessJwt,
 } from "../worker/lib/auth.js";
 import { createTestD1 } from "./helpers/d1-mock.mjs";
@@ -291,8 +292,55 @@ describe("Admin & Staging Authentication Hardening", () => {
     const blockedValidRes = await worker.fetch(makeReq(env.ADMIN_SECRET), env, {});
     assert.equal(blockedValidRes.status, 429);
 
-    // A different IP with the correct passphrase succeeds
+    // A different IP with the correct passphrase succeeds and includes strict CSP
     const okRes = await worker.fetch(makeReq(env.ADMIN_SECRET, "198.51.100.7"), env, {});
     assert.equal(okRes.status, 200);
+    assert.match(okRes.headers.get("Content-Security-Policy") || "", /script-src 'self'/);
+  });
+
+  it("trips global circuit breaker after 20 failures across rotating IPs and prunes stale rate-limit rows", async () => {
+    const db = createTestD1();
+    const env = {
+      DB: db,
+      ENVIRONMENT: "production",
+      ADMIN_SECRET: "ultra-secret-passphrase",
+    };
+
+    const makeReq = (passphrase, ip) =>
+      new Request("https://class-m-lit.com/api/admin/submissions", {
+        headers: {
+          "CF-Connecting-IP": ip,
+          "X-Admin-Passphrase": passphrase,
+        },
+      });
+
+    // 19 wrong guesses from 19 distinct IPs (no single IP hits 5) -> 401
+    for (let i = 1; i <= 19; i++) {
+      const res = await worker.fetch(makeReq("wrong-guess", `198.51.100.${i}`), env, {});
+      assert.equal(res.status, 401);
+    }
+
+    // 20th wrong guess from a 20th distinct IP trips the GLOBAL circuit breaker -> 429
+    const trippedRes = await worker.fetch(makeReq("wrong-guess", "198.51.100.20"), env, {});
+    assert.equal(trippedRes.status, 429);
+    assert.ok(Number(trippedRes.headers.get("Retry-After")) > 0);
+
+    // A 21st brand-new IP is blocked even with the CORRECT passphrase while global lockout holds
+    const blockedFreshIp = await worker.fetch(makeReq(env.ADMIN_SECRET, "203.0.113.99"), env, {});
+    assert.equal(blockedFreshIp.status, 429);
+
+    // Backdate one unlocked IP row by 2 days and verify pruning removes only stale rows
+    await db
+      .prepare(
+        "UPDATE admin_auth_rate_limits SET updated_at = datetime('now', '-2 days') WHERE ip_hash != '__global__' AND locked_until IS NULL"
+      )
+      .run();
+    const pruned = await pruneExpiredAuthRateLimits(env);
+    assert.equal(pruned, 20);
+
+    const globalStillPresent = await db
+      .prepare("SELECT ip_hash FROM admin_auth_rate_limits WHERE ip_hash = '__global__'")
+      .first();
+    assert.ok(globalStillPresent, "Active global lockout row must not be pruned");
   });
 });

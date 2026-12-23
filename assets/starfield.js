@@ -30,6 +30,7 @@
   const venueFilterSearch = document.getElementById("venue-filter-search");
   const venueFilterList = document.getElementById("venue-filter-list");
   const venueMatchModeBtn = document.getElementById("venue-match-mode-btn");
+  const authorFilterSearch = document.getElementById("author-filter-search");
   const authorFilterList = document.getElementById("author-filter-list");
 
   // Story Overlay elements
@@ -94,9 +95,16 @@
 
   // Catalog & filter state
   const MAX_SLOTS_PER_SECTOR = 64; // Keeps 3D rendering at 60 FPS even with 10,000+ stories
-  const VIEWPORT_PREFETCH_BATCH_SIZE = 15; // Nearest uncached stars prefetched per settled view
-  const MAX_SESSION_PREFETCH = 75; // Soft per-session cap for automatic viewport prefetching
+  const VIEWPORT_PREFETCH_BATCH_SIZE = 15; // Deterministic initial-view batch (edge-cache friendly)
+  const MAX_DRAWER_CHIPS = 60; // Prevents DOM bloat when catalog grows to thousands of venues/authors
   let stories = [];
+  let catalogLoaded = false;
+  let catalogLoadPromise = null;
+  let cachedMatchingStories = [];
+  let drawerDirty = true;
+  let drawerListenersWired = false;
+  let renderLoopActive = false;
+  let initialBatchPrefetched = false;
   let publicationNotes = {};
   let starPropsBySlug = new Map(); // Deterministic visual star properties per story
   let sectorSlots = []; // Repeating sector star slots inside [0, SECTOR_SIZE)^3
@@ -104,10 +112,8 @@
   let dustParticles = []; // Faint non-interactive deep-space dust
   const storyDetailCache = new Map(); // slug -> full story object with html + authorBioHtml
   const inFlightStoryPromises = new Map(); // slug -> Promise<detail> (dedupes batch, hover & click)
-  let sessionPrefetchedCount = 0;
   let lastHoveredSlug = "";
   let viewportPrefetchTimer = null;
-  let lastPrefetchCam = null;
   let activeStorySlug = app.dataset.initialStory || "";
 
   const filter = {
@@ -320,8 +326,87 @@
     return storyMatchesFilterSpec(story, filter);
   }
 
+  function formatDisplayDateClient(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    const day = d.getUTCDate();
+    const suffix =
+      day % 10 === 1 && day !== 11
+        ? "st"
+        : day % 10 === 2 && day !== 12
+          ? "nd"
+          : day % 10 === 3 && day !== 13
+            ? "rd"
+            : "th";
+    const month = d.toLocaleString("en-GB", { month: "long", timeZone: "UTC" });
+    return `${day}${suffix} ${month}, ${d.getUTCFullYear()}`;
+  }
+
+  function decodeCatalogPayload(payload) {
+    if (!payload) return { stories: [], publicationNotes: {} };
+    if (Array.isArray(payload)) return { stories: payload, publicationNotes: {} };
+
+    if (payload.v === 2 && Array.isArray(payload.stories)) {
+      const genresDict = Array.isArray(payload.genres) ? payload.genres : [];
+      const venuesDict = Array.isArray(payload.venues) ? payload.venues : [];
+      const authorsDict = Array.isArray(payload.authors) ? payload.authors : [];
+
+      const decoded = payload.stories.map((tuple) => {
+        const [slug, title, authorIdx, dateIso, wordCount, gIdxs, vIdxs] = tuple;
+        const authorEntry = authorsDict[authorIdx] || ["", ""];
+        const genres = [];
+        const genreSlugs = [];
+        for (const idx of gIdxs || []) {
+          const entry = genresDict[idx];
+          if (!entry) continue;
+          genres.push(entry[0]);
+          genreSlugs.push(entry[1]);
+        }
+        const rejectedBy = [];
+        const rejectedBySlugs = [];
+        for (const idx of vIdxs || []) {
+          const entry = venuesDict[idx];
+          if (!entry) continue;
+          rejectedBy.push(entry[0]);
+          rejectedBySlugs.push(entry[1]);
+        }
+        const wc = Number(wordCount) || 0;
+        return {
+          slug,
+          url: `/story/${slug}/`,
+          title,
+          authorId: authorEntry[0] || "",
+          authorName: authorEntry[1] || "",
+          dateIso: dateIso || "",
+          dateFormatted: "", // Computed lazily only when opening a story
+          wordCount: wc,
+          readMinutes: Math.max(1, Math.ceil(wc / 200)),
+          genres,
+          genreSlugs,
+          rejectedBy,
+          rejectedBySlugs,
+        };
+      });
+
+      return {
+        stories: decoded,
+        publicationNotes: payload.publicationNotes || {},
+      };
+    }
+
+    return {
+      stories: payload.stories || [],
+      publicationNotes: payload.publicationNotes || {},
+    };
+  }
+
+  function refreshMatchingStoriesCache() {
+    cachedMatchingStories = hasActiveFilter() ? stories.filter(storyMatchesFilter) : stories;
+  }
+
   function getMatchingStories() {
-    return stories.filter(storyMatchesFilter);
+    return cachedMatchingStories;
   }
 
   function buildFilterUrl() {
@@ -408,6 +493,9 @@
   }
 
   function updateConstellationUI() {
+    refreshMatchingStoriesCache();
+    drawerDirty = true;
+
     if (!hasActiveFilter()) {
       constellationBanner.hidden = true;
       constellationsToggle.classList.remove("is-active");
@@ -443,8 +531,10 @@
       venueMatchModeBtn.classList.toggle("is-active", filter.venueMode === "any");
     }
 
-    // Re-render Constellation Scanner options dynamically so only compatible combinations appear
-    renderDrawerFilters();
+    // Only render Constellation Scanner DOM chips when the drawer is actually open (saves CPU on page load!)
+    if (!constellationsDrawer.hidden) {
+      renderDrawerFilters();
+    }
   }
 
   // Smoothly frame the finite constellation (all unique matching stars live once in sector 0,0,0)
@@ -522,15 +612,16 @@
     if (autoFocus && hasActiveFilter()) {
       focusConstellation();
     }
-    scheduleViewportPrefetch(450);
   }
 
   // =========================================================================
-  // POPULATE DYNAMIC FACETED CONSTELLATIONS DRAWER
+  // POPULATE DYNAMIC FACETED CONSTELLATIONS DRAWER — O(N) SINGLE-PASS TALLYING
   // =========================================================================
   let catalogGenres = [];
   let catalogVenues = [];
   let catalogAuthors = [];
+  let cachedVenueCounts = new Map();
+  let cachedAuthorCounts = new Map();
 
   function buildFilterCatalogs() {
     const genreMap = new Map();
@@ -540,11 +631,11 @@
     for (const s of stories) {
       (s.genres || []).forEach((name, i) => {
         const slug = s.genreSlugs[i];
-        if (!genreMap.has(slug)) genreMap.set(slug, { name, slug });
+        if (slug && !genreMap.has(slug)) genreMap.set(slug, { name, slug });
       });
       (s.rejectedBy || []).forEach((name, i) => {
         const slug = s.rejectedBySlugs[i];
-        if (!venueMap.has(slug)) venueMap.set(slug, { name, slug });
+        if (slug && !venueMap.has(slug)) venueMap.set(slug, { name, slug });
       });
       if (s.authorId && !authorMap.has(s.authorId)) {
         authorMap.set(s.authorId, { name: s.authorName, id: s.authorId });
@@ -556,6 +647,68 @@
     catalogAuthors = Array.from(authorMap.values()).sort((a, b) => a.name.localeCompare(b.name));
   }
 
+  function computeFacetCountsLinear() {
+    const genreCounts = new Map();
+    const venueCounts = new Map();
+    const authorCounts = new Map();
+
+    // 1. Current full-filter matches drive Genre counts and ALL-mode Venue counts in O(N)
+    const matching = getMatchingStories();
+    const matchingLen = matching.length;
+    for (const s of matching) {
+      for (const gSlug of s.genreSlugs || []) {
+        genreCounts.set(gSlug, (genreCounts.get(gSlug) || 0) + 1);
+      }
+      if (!(filter.venueMode === "any" && filter.venues.length > 1)) {
+        for (const vSlug of s.rejectedBySlugs || []) {
+          venueCounts.set(vSlug, (venueCounts.get(vSlug) || 0) + 1);
+        }
+      }
+    }
+
+    // In ANY venue mode with 2+ venues, count venues compatible with active genres/author in one O(N) pass
+    if (filter.venueMode === "any" && filter.venues.length > 1) {
+      for (const s of stories) {
+        if (
+          !storyMatchesFilterSpec(s, {
+            genres: filter.genres,
+            venues: [],
+            venueMode: "all",
+            author: filter.author,
+          })
+        ) {
+          continue;
+        }
+        for (const vSlug of s.rejectedBySlugs || []) {
+          venueCounts.set(vSlug, (venueCounts.get(vSlug) || 0) + 1);
+        }
+      }
+    }
+
+    // 2. Author counts: tally over stories matching active genres + venues in one O(N) pass
+    const authorPool =
+      filter.author
+        ? matching
+        : filter.genres.length > 0 || filter.venues.length > 0
+          ? stories.filter((s) =>
+              storyMatchesFilterSpec(s, {
+                genres: filter.genres,
+                venues: filter.venues,
+                venueMode: filter.venueMode,
+                author: "",
+              })
+            )
+          : stories;
+
+    for (const s of authorPool) {
+      if (s.authorId) {
+        authorCounts.set(s.authorId, (authorCounts.get(s.authorId) || 0) + 1);
+      }
+    }
+
+    return { genreCounts, venueCounts, authorCounts, matchingLen };
+  }
+
   function renderDrawerVenues() {
     if (!venueFilterList) return;
     const q = venueFilterSearch ? venueFilterSearch.value.trim().toLowerCase() : "";
@@ -565,31 +718,7 @@
     for (const item of catalogVenues) {
       if (q && !item.name.toLowerCase().includes(q)) continue;
       const isSelected = activeSet.has(item.slug);
-
-      let count = 0;
-      if (filter.venueMode === "any" && filter.venues.length > 1) {
-        // In ANY mode, show venues that match active genres/author (plus already-selected)
-        count = stories.filter((s) =>
-          storyMatchesFilterSpec(s, {
-            genres: filter.genres,
-            venues: [item.slug],
-            venueMode: "all",
-            author: filter.author,
-          })
-        ).length;
-      } else {
-        // In ALL mode, show venues whose intersection with current filters still yields results
-        const candidateVenues = isSelected ? filter.venues : [...filter.venues, item.slug];
-        count = stories.filter((s) =>
-          storyMatchesFilterSpec(s, {
-            genres: filter.genres,
-            venues: candidateVenues,
-            venueMode: "all",
-            author: filter.author,
-          })
-        ).length;
-      }
-
+      const count = cachedVenueCounts.get(item.slug) || 0;
       if (count > 0 || isSelected) {
         compatible.push({ ...item, count, isSelected });
       }
@@ -611,7 +740,8 @@
       return;
     }
 
-    compatible.forEach((item) => {
+    const visible = compatible.slice(0, MAX_DRAWER_CHIPS);
+    visible.forEach((item) => {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "tag-chip tag-chip--venue";
@@ -627,26 +757,84 @@
       });
       venueFilterList.appendChild(btn);
     });
+
+    if (compatible.length > MAX_DRAWER_CHIPS) {
+      const hint = document.createElement("span");
+      hint.className = "form-hint";
+      hint.textContent = `Showing top ${MAX_DRAWER_CHIPS} of ${compatible.length} journals — type above to filter.`;
+      venueFilterList.appendChild(hint);
+    }
+  }
+
+  function renderDrawerAuthors() {
+    if (!authorFilterList) return;
+    const q = authorFilterSearch ? authorFilterSearch.value.trim().toLowerCase() : "";
+
+    const compatible = [];
+    for (const item of catalogAuthors) {
+      const isSelected = filter.author === item.id;
+      if (filter.author && !isSelected) continue;
+      if (q && !isSelected && !item.name.toLowerCase().includes(q)) continue;
+      const count = cachedAuthorCounts.get(item.id) || 0;
+      if (count > 0 || isSelected) {
+        compatible.push({ ...item, count, isSelected });
+      }
+    }
+
+    compatible.sort(
+      (a, b) =>
+        Number(b.isSelected) - Number(a.isSelected) ||
+        b.count - a.count ||
+        a.name.localeCompare(b.name)
+    );
+
+    authorFilterList.replaceChildren();
+    if (!compatible.length) {
+      const empty = document.createElement("span");
+      empty.className = "form-hint";
+      empty.textContent = "No matching authors.";
+      authorFilterList.appendChild(empty);
+      return;
+    }
+
+    const visible = compatible.slice(0, MAX_DRAWER_CHIPS);
+    visible.forEach((item) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tag-chip";
+      if (item.isSelected) btn.classList.add("is-active");
+      btn.dataset.chipAuthor = item.id;
+      btn.innerHTML = `${escapeHtml(item.name)} <span class="chip-count">${item.count}</span>`;
+      btn.addEventListener("click", () => {
+        const nextAuthor = filter.author === item.id ? "" : item.id;
+        applyFilter({ ...filter, author: nextAuthor });
+      });
+      authorFilterList.appendChild(btn);
+    });
+
+    if (compatible.length > MAX_DRAWER_CHIPS) {
+      const hint = document.createElement("span");
+      hint.className = "form-hint";
+      hint.textContent = `Showing top ${MAX_DRAWER_CHIPS} of ${compatible.length} authors — type above to filter.`;
+      authorFilterList.appendChild(hint);
+    }
   }
 
   function renderDrawerFilters() {
     if (!genreFilterList || !authorFilterList) return;
+    drawerDirty = false;
 
-    // 1. Compatible Genres (only genres overlapping the full active selection)
+    const { genreCounts, venueCounts, authorCounts } = computeFacetCountsLinear();
+    cachedVenueCounts = venueCounts;
+    cachedAuthorCounts = authorCounts;
+
+    // 1. Compatible Genres (O(N) via genreCounts map)
     genreFilterList.replaceChildren();
     const activeGenreSet = new Set(filter.genres);
     const compatibleGenres = [];
     for (const item of catalogGenres) {
       const isSelected = activeGenreSet.has(item.slug);
-      const candidateGenres = isSelected ? filter.genres : [...filter.genres, item.slug];
-      const count = stories.filter((s) =>
-        storyMatchesFilterSpec(s, {
-          genres: candidateGenres,
-          venues: filter.venues,
-          venueMode: filter.venueMode,
-          author: filter.author,
-        })
-      ).length;
+      const count = genreCounts.get(item.slug) || 0;
       if (count > 0 || isSelected) {
         compatibleGenres.push({ ...item, count, isSelected });
       }
@@ -676,60 +864,27 @@
       });
     }
 
-    // 2. Compatible Venues
+    // 2. Compatible Venues & Authors
     renderDrawerVenues();
-
-    // 3. Compatible Authors (only authors overlapping the full active selection)
-    authorFilterList.replaceChildren();
-    const compatibleAuthors = [];
-    for (const item of catalogAuthors) {
-      const isSelected = filter.author === item.id;
-      if (filter.author && !isSelected) continue;
-      const count = stories.filter((s) =>
-        storyMatchesFilterSpec(s, {
-          genres: filter.genres,
-          venues: filter.venues,
-          venueMode: filter.venueMode,
-          author: item.id,
-        })
-      ).length;
-      if (count > 0 || isSelected) {
-        compatibleAuthors.push({ ...item, count, isSelected });
-      }
-    }
-
-    if (!compatibleAuthors.length) {
-      const empty = document.createElement("span");
-      empty.className = "form-hint";
-      empty.textContent = "No matching authors.";
-      authorFilterList.appendChild(empty);
-    } else {
-      compatibleAuthors.forEach((item) => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "tag-chip";
-        if (item.isSelected) btn.classList.add("is-active");
-        btn.dataset.chipAuthor = item.id;
-        btn.innerHTML = `${escapeHtml(item.name)} <span class="chip-count">${item.count}</span>`;
-        btn.addEventListener("click", () => {
-          const nextAuthor = filter.author === item.id ? "" : item.id;
-          applyFilter({ ...filter, author: nextAuthor });
-        });
-        authorFilterList.appendChild(btn);
-      });
-    }
+    renderDrawerAuthors();
   }
 
   function populateDrawerFilters() {
     buildFilterCatalogs();
-    if (venueFilterSearch) {
-      venueFilterSearch.addEventListener("input", () => renderDrawerVenues());
-    }
-    if (venueMatchModeBtn) {
-      venueMatchModeBtn.addEventListener("click", () => {
-        const nextMode = filter.venueMode === "all" ? "any" : "all";
-        applyFilter({ ...filter, venueMode: nextMode });
-      });
+    if (!drawerListenersWired) {
+      drawerListenersWired = true;
+      if (venueFilterSearch) {
+        venueFilterSearch.addEventListener("input", () => renderDrawerVenues());
+      }
+      if (authorFilterSearch) {
+        authorFilterSearch.addEventListener("input", () => renderDrawerAuthors());
+      }
+      if (venueMatchModeBtn) {
+        venueMatchModeBtn.addEventListener("click", () => {
+          const nextMode = filter.venueMode === "all" ? "any" : "all";
+          applyFilter({ ...filter, venueMode: nextMode });
+        });
+      }
     }
     updateConstellationUI();
   }
@@ -750,6 +905,7 @@
     } catch {
       // Ignore storage errors in private browsing
     }
+    ensureRenderLoopRunning({ paintOnce: true });
   }
 
   if (welcomeOverlay) {
@@ -882,7 +1038,6 @@
     if (!needed.length) return;
 
     const sorted = needed.slice(0, VIEWPORT_PREFETCH_BATCH_SIZE).sort();
-    sessionPrefetchedCount += sorted.length;
 
     const batchPromise = fetch(
       `/api/stories/batch?slugs=${sorted.map(encodeURIComponent).join(",")}`
@@ -923,14 +1078,12 @@
   }
 
   function runViewportPrefetch() {
-    if (isSaveDataEnabled() || sessionPrefetchedCount >= MAX_SESSION_PREFETCH) return;
+    if (isSaveDataEnabled() || initialBatchPrefetched) return;
     if (!lastRenderedStars.length) return;
+    initialBatchPrefetched = true;
 
-    const remainingBudget = MAX_SESSION_PREFETCH - sessionPrefetchedCount;
-    const limit = Math.min(VIEWPORT_PREFETCH_BATCH_SIZE, remainingBudget);
-    if (limit <= 0) return;
-
-    // Prioritize the closest visible stars (largest, brightest, most likely to be clicked)
+    // Prefetch ONLY the deterministic initial landing stars once so every visitor
+    // requests the exact same sorted `?slugs=...` URL and hits Cloudflare Edge Cache.
     const nearest = lastRenderedStars.slice().sort((a, b) => a.dz - b.dz);
     const toFetch = [];
     const seen = new Set();
@@ -941,7 +1094,7 @@
       seen.add(slug);
       if (storyDetailCache.has(slug) || inFlightStoryPromises.has(slug)) continue;
       toFetch.push(slug);
-      if (toFetch.length >= limit) break;
+      if (toFetch.length >= VIEWPORT_PREFETCH_BATCH_SIZE) break;
     }
 
     if (toFetch.length) {
@@ -949,8 +1102,8 @@
     }
   }
 
-  function scheduleViewportPrefetch(delayMs = 350) {
-    if (isSaveDataEnabled() || sessionPrefetchedCount >= MAX_SESSION_PREFETCH) return;
+  function scheduleViewportPrefetch(delayMs = 250) {
+    if (isSaveDataEnabled() || initialBatchPrefetched) return;
     if (viewportPrefetchTimer) window.clearTimeout(viewportPrefetchTimer);
     viewportPrefetchTimer = window.setTimeout(() => {
       viewportPrefetchTimer = null;
@@ -984,11 +1137,13 @@
     });
     overlayMeta.appendChild(authorBtn);
 
-    if (story.dateFormatted) {
+    const dateFormatted = story.dateFormatted || formatDisplayDateClient(story.dateIso);
+    if (dateFormatted) {
+      story.dateFormatted = dateFormatted;
       overlayMeta.appendChild(document.createTextNode(" · "));
       const time = document.createElement("time");
       time.dateTime = story.dateIso || "";
-      time.textContent = story.dateFormatted;
+      time.textContent = dateFormatted;
       overlayMeta.appendChild(time);
     }
 
@@ -1119,6 +1274,7 @@
         );
       }
     }
+    ensureCatalogLoaded().then(() => ensureRenderLoopRunning());
   }
 
   // Wire up any server-rendered buttons inside initial story overlay
@@ -1129,20 +1285,23 @@
     }
     const genreBtn = event.target.closest("[data-filter-genre]");
     if (genreBtn) {
+      const slug = genreBtn.dataset.filterGenre;
       closeStoryOverlay({ pushHistory: false });
-      applyFilter({ genres: [genreBtn.dataset.filterGenre], venues: [], author: "" });
+      ensureCatalogLoaded().then(() => applyFilter({ genres: [slug], venues: [], author: "" }));
       return;
     }
     const venueBtn = event.target.closest("[data-filter-venue]");
     if (venueBtn) {
+      const slug = venueBtn.dataset.filterVenue;
       closeStoryOverlay({ pushHistory: false });
-      applyFilter({ genres: [], venues: [venueBtn.dataset.filterVenue], author: "" });
+      ensureCatalogLoaded().then(() => applyFilter({ genres: [], venues: [slug], author: "" }));
       return;
     }
     const authorBtn = event.target.closest("[data-filter-author]");
     if (authorBtn) {
+      const authorId = authorBtn.dataset.filterAuthor;
       closeStoryOverlay({ pushHistory: false });
-      applyFilter({ genres: [], venues: [], author: authorBtn.dataset.filterAuthor });
+      ensureCatalogLoaded().then(() => applyFilter({ genres: [], venues: [], author: authorId }));
     }
   });
 
@@ -1174,7 +1333,8 @@
     constellationRecenterBtn.addEventListener("click", () => focusConstellation());
   }
 
-  overlayNextBtn.addEventListener("click", () => {
+  overlayNextBtn.addEventListener("click", async () => {
+    await ensureCatalogLoaded();
     const pool = getMatchingStories();
     const list = pool.length ? pool : stories;
     if (!list.length) return;
@@ -1609,29 +1769,24 @@
 
     lastRenderedStars = filterActive ? matchingProjected : projected;
 
-    // Trigger settled-viewport batch prefetch after initial render or significant camera movement
-    const cameraSettled =
-      !isDragging &&
-      !camera.target &&
-      Math.abs(camera.vx) < 0.2 &&
-      Math.abs(camera.vy) < 0.2 &&
-      Math.abs(camera.vz) < 0.2;
-
-    if (cameraSettled && lastRenderedStars.length) {
-      const movedFar =
-        !lastPrefetchCam ||
-        Math.hypot(
-          camera.x - lastPrefetchCam.x,
-          camera.y - lastPrefetchCam.y,
-          camera.z - lastPrefetchCam.z
-        ) > 220;
-      if (movedFar) {
-        const isFirstPrefetch = !lastPrefetchCam;
-        lastPrefetchCam = { x: camera.x, y: camera.y, z: camera.z };
-        scheduleViewportPrefetch(isFirstPrefetch ? 50 : 350);
-      }
+    // Trigger one deterministic landing-view batch prefetch once the initial sky renders
+    if (!initialBatchPrefetched && !isAnyModalOpen() && lastRenderedStars.length) {
+      scheduleViewportPrefetch(150);
     }
 
+    // Pause animation loop while reading a story or welcome modal (saves mobile battery & CPU)
+    if (isAnyModalOpen()) {
+      renderLoopActive = false;
+      return;
+    }
+
+    window.requestAnimationFrame(render);
+  }
+
+  function ensureRenderLoopRunning({ paintOnce = false } = {}) {
+    if (renderLoopActive) return;
+    if (isAnyModalOpen() && !paintOnce) return;
+    renderLoopActive = true;
     window.requestAnimationFrame(render);
   }
 
@@ -1863,13 +2018,17 @@
   });
 
   // HUD Button actions
-  constellationsToggle.addEventListener("click", () => {
+  constellationsToggle.addEventListener("click", async () => {
     const opening = constellationsDrawer.hidden;
     constellationsDrawer.hidden = !opening;
     constellationsToggle.setAttribute("aria-expanded", String(opening));
-    // Only auto-focus search on fine-pointer desktops (prevents iOS Safari auto-zoom & keyboard popup on mobile)
-    if (opening && window.matchMedia && window.matchMedia("(pointer: fine)").matches) {
-      searchInput.focus();
+    if (opening) {
+      await ensureCatalogLoaded();
+      if (drawerDirty) renderDrawerFilters();
+      // Only auto-focus search on fine-pointer desktops (prevents iOS Safari auto-zoom & keyboard popup on mobile)
+      if (window.matchMedia && window.matchMedia("(pointer: fine)").matches) {
+        searchInput.focus();
+      }
     }
   });
 
@@ -1946,7 +2105,8 @@
   });
 
   // Browser Back / Forward sync
-  window.addEventListener("popstate", () => {
+  window.addEventListener("popstate", async () => {
+    await ensureCatalogLoaded();
     const path = window.location.pathname;
     const storyMatch = path.match(/^\/story\/([^/]+)\/?$/);
     if (storyMatch) {
@@ -1990,28 +2150,55 @@
   });
 
   // =========================================================================
-  // BOOTSTRAP
+  // BOOTSTRAP & LAZY CATALOG LOADER
   // =========================================================================
+  function ensureCatalogLoaded() {
+    if (catalogLoaded) return Promise.resolve(stories);
+    if (catalogLoadPromise) return catalogLoadPromise;
+
+    catalogLoadPromise = fetch("/api/stories?v=2")
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((payload) => {
+        const decoded = decodeCatalogPayload(payload);
+        stories = decoded.stories;
+        publicationNotes = decoded.publicationNotes;
+        catalogLoaded = true;
+        if (starCountEl) starCountEl.textContent = String(stories.length);
+        buildSectorSlots();
+        populateDrawerFilters();
+        return stories;
+      })
+      .catch((err) => {
+        console.error("Failed to load /api/stories:", err);
+        catalogLoadPromise = null;
+        return [];
+      });
+
+    return catalogLoadPromise;
+  }
+
   async function init() {
     resizeCanvas();
     window.addEventListener("resize", resizeCanvas);
 
     parseQueryParamsIntoFilter();
 
-    try {
-      const res = await fetch("/api/stories");
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const payload = await res.json();
-      stories = Array.isArray(payload) ? payload : payload.stories || [];
-      publicationNotes = (!Array.isArray(payload) && payload.publicationNotes) || {};
-    } catch (err) {
-      console.error("Failed to load /api/stories:", err);
-      stories = [];
+    // Direct /story/<slug>/ page loads are already server-rendered via HTMLRewriter!
+    // Defer fetching the full starfield catalog until the reader closes the story,
+    // clicks "Another Story", or opens Constellations.
+    const alreadyServerRenderedInitialStory =
+      Boolean(activeStorySlug) &&
+      overlayContent.dataset.renderedSlug === activeStorySlug &&
+      overlayContent.innerHTML.trim().length > 0;
+
+    if (alreadyServerRenderedInitialStory) {
+      return;
     }
 
-    if (starCountEl) starCountEl.textContent = String(stories.length);
-    buildSectorSlots();
-    populateDrawerFilters();
+    await ensureCatalogLoaded();
 
     if (activeStorySlug) {
       const initial = stories.find((s) => s.slug === activeStorySlug);
@@ -2033,7 +2220,7 @@
       }
     }
 
-    window.requestAnimationFrame(render);
+    ensureRenderLoopRunning({ paintOnce: true });
   }
 
   init();

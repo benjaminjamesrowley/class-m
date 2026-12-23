@@ -1,4 +1,5 @@
 import seedPublications from "../../src/_data/publications.json" with { type: "json" };
+import { ensureFacetsBackfilled } from "./facets.js";
 import { parseJsonArray, slugify } from "./utils.js";
 
 function normalizeKey(name) {
@@ -149,35 +150,81 @@ export async function listPublicationsWithUsage(env) {
     }));
   }
 
-  const { results: subRows } = await env.DB.prepare(
-    "SELECT id, slug, title, status, rejected_by_json FROM submissions"
-  ).all();
-
+  const facetsReady = await ensureFacetsBackfilled(env);
   const usageByKey = new Map();
-  for (const row of subRows || []) {
-    const venues = parseJsonArray(row.rejected_by_json);
-    const seenInStory = new Set();
-    for (const rawVenue of venues) {
-      const venue = String(rawVenue || "").trim();
-      const key = normalizeKey(venue);
-      if (!key || seenInStory.has(key)) continue;
-      seenInStory.add(key);
 
+  if (facetsReady) {
+    // Indexed SQL aggregation instead of scanning & JSON-parsing every submission
+    const [totalsRes, liveRes] = await Promise.all([
+      env.DB.prepare(
+        `SELECT sp.pub_slug, MAX(sp.pub_name) AS display_name, COUNT(*) AS total_count
+         FROM submission_publications sp
+         GROUP BY sp.pub_slug`
+      ).all(),
+      env.DB.prepare(
+        `SELECT sp.pub_slug, sp.pub_name, s.id, s.slug, s.title
+         FROM submission_publications sp
+         INNER JOIN submissions s ON s.id = sp.submission_id
+         WHERE s.status = 'published'`
+      ).all(),
+    ]);
+
+    for (const row of totalsRes.results || []) {
+      const key = normalizeKey(row.display_name);
+      if (!key) continue;
+      usageByKey.set(key, {
+        displayName: String(row.display_name || "").trim(),
+        liveStories: [],
+        totalCount: Number(row.total_count) || 0,
+      });
+    }
+
+    for (const row of liveRes.results || []) {
+      const key = normalizeKey(row.pub_name);
+      if (!key) continue;
       if (!usageByKey.has(key)) {
         usageByKey.set(key, {
-          displayName: venue,
+          displayName: String(row.pub_name || "").trim(),
           liveStories: [],
-          totalCount: 0,
+          totalCount: 1,
         });
       }
-      const entry = usageByKey.get(key);
-      entry.totalCount += 1;
-      if (row.status === "published") {
-        entry.liveStories.push({
-          id: row.id,
-          slug: row.slug,
-          title: row.title,
-        });
+      usageByKey.get(key).liveStories.push({
+        id: row.id,
+        slug: row.slug,
+        title: row.title,
+      });
+    }
+  } else {
+    const { results: subRows } = await env.DB.prepare(
+      "SELECT id, slug, title, status, rejected_by_json FROM submissions"
+    ).all();
+
+    for (const row of subRows || []) {
+      const venues = parseJsonArray(row.rejected_by_json);
+      const seenInStory = new Set();
+      for (const rawVenue of venues) {
+        const venue = String(rawVenue || "").trim();
+        const key = normalizeKey(venue);
+        if (!key || seenInStory.has(key)) continue;
+        seenInStory.add(key);
+
+        if (!usageByKey.has(key)) {
+          usageByKey.set(key, {
+            displayName: venue,
+            liveStories: [],
+            totalCount: 0,
+          });
+        }
+        const entry = usageByKey.get(key);
+        entry.totalCount += 1;
+        if (row.status === "published") {
+          entry.liveStories.push({
+            id: row.id,
+            slug: row.slug,
+            title: row.title,
+          });
+        }
       }
     }
   }
@@ -286,15 +333,34 @@ function replaceVenueInList(venues, oldName, newName) {
 }
 
 async function rewriteVenueAcrossSubmissions(env, oldName, newNameOrNull) {
-  const { results } = await env.DB.prepare(
-    "SELECT id, slug, status, rejected_by_json FROM submissions"
-  ).all();
+  const facetsReady = await ensureFacetsBackfilled(env);
+  const oldSlug = slugify(oldName);
+  const newSlug = newNameOrNull ? slugify(newNameOrNull) : "";
+
+  let rows = [];
+  if (facetsReady && oldSlug) {
+    // Query ONLY submissions that actually reference this publication via the index
+    const res = await env.DB.prepare(
+      `SELECT s.id, s.slug, s.status, s.rejected_by_json
+       FROM submissions s
+       INNER JOIN submission_publications sp ON sp.submission_id = s.id
+       WHERE sp.pub_slug = ?`
+    )
+      .bind(oldSlug)
+      .all();
+    rows = res.results || [];
+  } else {
+    const res = await env.DB.prepare(
+      "SELECT id, slug, status, rejected_by_json FROM submissions"
+    ).all();
+    rows = res.results || [];
+  }
 
   const updateStmts = [];
   const affectedLiveSlugs = [];
   let updatedSubmissionsCount = 0;
 
-  for (const row of results || []) {
+  for (const row of rows) {
     const current = parseJsonArray(row.rejected_by_json);
     const { list, changed } = replaceVenueInList(current, oldName, newNameOrNull);
     if (!changed) continue;
@@ -308,6 +374,20 @@ async function rewriteVenueAcrossSubmissions(env, oldName, newNameOrNull) {
         "UPDATE submissions SET rejected_by_json = ?, updated_at = datetime('now') WHERE id = ?"
       ).bind(JSON.stringify(list), row.id)
     );
+    if (facetsReady && oldSlug) {
+      updateStmts.push(
+        env.DB.prepare(
+          "DELETE FROM submission_publications WHERE submission_id = ? AND pub_slug = ?"
+        ).bind(row.id, oldSlug)
+      );
+      if (newNameOrNull && newSlug) {
+        updateStmts.push(
+          env.DB.prepare(
+            "INSERT OR IGNORE INTO submission_publications (submission_id, pub_name, pub_slug) VALUES (?, ?, ?)"
+          ).bind(row.id, newNameOrNull, newSlug)
+        );
+      }
+    }
   }
 
   const chunkSize = 50;

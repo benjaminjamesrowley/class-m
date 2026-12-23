@@ -6,6 +6,7 @@ import {
   verifyResumeToken,
 } from "../lib/utils.js";
 import { sendSubmissionConfirmationEmail } from "../lib/email.js";
+import { syncFacetsForSubmission } from "../lib/facets.js";
 import { escapeHtml } from "../lib/markdown.js";
 import {
   computeSubmissionFingerprint,
@@ -296,7 +297,7 @@ export async function handleCreateCheckout(request, env, { fetchImpl = fetch, no
         const promoUpdate = await env.DB.prepare(
           `UPDATE submissions
            SET status = 'paid',
-               title = ?, author_name = ?, author_bio = ?, author_website = ?,
+               title = ?, author_name = ?, email = ?, author_bio = ?, author_website = ?,
                genres_json = ?, rejected_by_json = ?, suggested_publications_json = ?,
                word_count = ?, markdown = ?, referral_source = ?, referral_detail = ?,
                promo_code = ?, stripe_session_id = ?, payment_status_detail = 'promo',
@@ -309,6 +310,7 @@ export async function handleCreateCheckout(request, env, { fetchImpl = fetch, no
           .bind(
             title,
             authorName,
+            email,
             authorBio,
             authorWebsite,
             JSON.stringify(genres),
@@ -330,6 +332,8 @@ export async function handleCreateCheckout(request, env, { fetchImpl = fetch, no
         if (!promoUpdate || !promoUpdate.meta || promoUpdate.meta.changes === 0) {
           return alreadyPaidJsonResponse(existing, siteUrl);
         }
+
+        await syncFacetsForSubmission(env, existing.id, { genres, rejectedBy });
 
         let emailResult = null;
         try {
@@ -374,11 +378,11 @@ export async function handleCreateCheckout(request, env, { fetchImpl = fetch, no
       });
 
       if (prep.outcome === "reuse_session" || prep.outcome === "created_session") {
-        // Persist any latest edits made by the author while still pending_payment
+        // Persist ALL latest edits (including corrected email!) while still pending_payment
         try {
           await env.DB.prepare(
             `UPDATE submissions
-             SET title = ?, author_name = ?, author_bio = ?, author_website = ?,
+             SET title = ?, author_name = ?, email = ?, author_bio = ?, author_website = ?,
                  genres_json = ?, rejected_by_json = ?, suggested_publications_json = ?,
                  word_count = ?, markdown = ?, referral_source = ?, referral_detail = ?,
                  submission_fingerprint = ?,
@@ -389,6 +393,7 @@ export async function handleCreateCheckout(request, env, { fetchImpl = fetch, no
             .bind(
               title,
               authorName,
+              email,
               authorBio,
               authorWebsite,
               JSON.stringify(genres),
@@ -404,6 +409,7 @@ export async function handleCreateCheckout(request, env, { fetchImpl = fetch, no
               existing.id
             )
             .run();
+          await syncFacetsForSubmission(env, existing.id, { genres, rejectedBy });
         } catch (err) {
           if (!isUniqueConstraintError(err)) {
             console.error(
@@ -485,6 +491,8 @@ export async function handleCreateCheckout(request, env, { fetchImpl = fetch, no
       }
       throw err;
     }
+
+    await syncFacetsForSubmission(env, submissionId, { genres, rejectedBy });
 
     let emailResult = null;
     try {
@@ -590,6 +598,8 @@ export async function handleCreateCheckout(request, env, { fetchImpl = fetch, no
     }
     throw err;
   }
+
+  await syncFacetsForSubmission(env, submissionId, { genres, rejectedBy });
 
   const inserted = {
     id: submissionId,
