@@ -1,4 +1,6 @@
+import { pruneExpiredAuthRateLimits } from "./auth.js";
 import { sendPendingReminderEmail } from "./email.js";
+import { buildFacetDeleteStatements } from "./facets.js";
 import { verifyDraftSafeToDelete } from "./payments.js";
 import { getResumeSigningSecret, signResumeToken } from "./utils.js";
 
@@ -28,7 +30,7 @@ export async function runPendingSubmissionMaintenance(env, { fetchImpl = fetch }
          AND reminder_sent_at IS NULL
          AND created_at <= datetime('now', '-2 days')
        ORDER BY created_at ASC
-       LIMIT 40`
+       LIMIT 20`
     ).all();
 
     for (const row of dueForReminder || []) {
@@ -113,7 +115,7 @@ export async function runPendingSubmissionMaintenance(env, { fetchImpl = fetch }
            OR created_at <= datetime('now', '-9 days')
          )
        ORDER BY created_at ASC
-       LIMIT 40`
+       LIMIT 20`
     ).all();
 
     for (const row of candidates || []) {
@@ -142,6 +144,10 @@ export async function runPendingSubmissionMaintenance(env, { fetchImpl = fetch }
         .run();
 
       if (deleteRes && deleteRes.meta && deleteRes.meta.changes > 0) {
+        const facetDeletes = buildFacetDeleteStatements(env, row.id);
+        if (facetDeletes.length > 0) {
+          await env.DB.batch(facetDeletes).catch(() => {});
+        }
         deletedCount += 1;
       }
     }
@@ -154,6 +160,8 @@ export async function runPendingSubmissionMaintenance(env, { fetchImpl = fetch }
     );
   }
 
+  const prunedRateLimits = await pruneExpiredAuthRateLimits(env);
+
   const summary = {
     remindersSent,
     remindersRestricted,
@@ -161,6 +169,7 @@ export async function runPendingSubmissionMaintenance(env, { fetchImpl = fetch }
     reconciledPaidCount,
     skippedUncertainCount,
     deletedCount,
+    prunedRateLimits,
   };
 
   console.log(JSON.stringify({ event: "pending_maintenance_completed", ...summary }));

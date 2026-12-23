@@ -4,6 +4,9 @@ const JWKS_CACHE_TTL_MS = 5 * 60 * 1000;
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const RATE_LIMIT_MAX_FAILURES = 5;
 const RATE_LIMIT_LOCKOUT_MS = 15 * 60 * 1000;
+const GLOBAL_RATE_LIMIT_KEY = "__global__";
+const GLOBAL_RATE_LIMIT_MAX_FAILURES = 20;
+const GLOBAL_RATE_LIMIT_LOCKOUT_MS = 15 * 60 * 1000;
 
 const jwksCache = new Map(); // teamDomain -> { keys, fetchedAt }
 
@@ -265,74 +268,135 @@ function formatSqlUtc(ms) {
 }
 
 async function checkAuthRateLimit(env, ipHash, nowMs) {
-  if (!env || !env.DB || !ipHash) return { limited: false, retryAfterSeconds: 0 };
+  if (!env || !env.DB || !ipHash) return { limited: false, global: false, retryAfterSeconds: 0 };
   try {
-    const row = await env.DB.prepare(
-      "SELECT failed_attempts, first_failed_at, locked_until FROM admin_auth_rate_limits WHERE ip_hash = ?"
+    const { results } = await env.DB.prepare(
+      "SELECT ip_hash, failed_attempts, first_failed_at, locked_until FROM admin_auth_rate_limits WHERE ip_hash IN (?, ?)"
     )
-      .bind(ipHash)
-      .first();
-    if (!row || !row.locked_until) return { limited: false, retryAfterSeconds: 0 };
-    const lockedUntilMs = parseSqlUtcMs(row.locked_until);
-    if (Number.isFinite(lockedUntilMs) && lockedUntilMs > nowMs) {
+      .bind(ipHash, GLOBAL_RATE_LIMIT_KEY)
+      .all();
+
+    let maxRetrySeconds = 0;
+    let isGlobal = false;
+
+    for (const row of results || []) {
+      if (!row || !row.locked_until) continue;
+      const lockedUntilMs = parseSqlUtcMs(row.locked_until);
+      if (Number.isFinite(lockedUntilMs) && lockedUntilMs > nowMs) {
+        const retrySecs = Math.max(1, Math.ceil((lockedUntilMs - nowMs) / 1000));
+        if (retrySecs > maxRetrySeconds) {
+          maxRetrySeconds = retrySecs;
+        }
+        if (row.ip_hash === GLOBAL_RATE_LIMIT_KEY) {
+          isGlobal = true;
+        }
+      }
+    }
+
+    if (maxRetrySeconds > 0) {
       return {
         limited: true,
-        retryAfterSeconds: Math.max(1, Math.ceil((lockedUntilMs - nowMs) / 1000)),
+        global: isGlobal,
+        retryAfterSeconds: maxRetrySeconds,
       };
     }
-    return { limited: false, retryAfterSeconds: 0 };
+    return { limited: false, global: false, retryAfterSeconds: 0 };
   } catch {
     // Gracefully degrade if migration 0005 has not run in a local dev DB yet
-    return { limited: false, retryAfterSeconds: 0 };
+    return { limited: false, global: false, retryAfterSeconds: 0 };
   }
 }
 
+async function incrementBucketFailure(env, key, maxFailures, lockoutMs, nowMs) {
+  const row = await env.DB.prepare(
+    "SELECT failed_attempts, first_failed_at FROM admin_auth_rate_limits WHERE ip_hash = ?"
+  )
+    .bind(key)
+    .first();
+
+  const nowSql = formatSqlUtc(nowMs);
+  const firstFailedMs = row ? parseSqlUtcMs(row.first_failed_at) : NaN;
+  const withinWindow = Number.isFinite(firstFailedMs) && nowMs - firstFailedMs <= RATE_LIMIT_WINDOW_MS;
+  const nextFailures = withinWindow ? (Number(row.failed_attempts) || 0) + 1 : 1;
+  const nextFirstFailedSql = withinWindow ? row.first_failed_at : nowSql;
+  const shouldLock = nextFailures >= maxFailures;
+  const lockedUntilSql = shouldLock ? formatSqlUtc(nowMs + lockoutMs) : null;
+
+  await env.DB.prepare(
+    `INSERT INTO admin_auth_rate_limits (ip_hash, failed_attempts, first_failed_at, locked_until, updated_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(ip_hash) DO UPDATE SET
+       failed_attempts = excluded.failed_attempts,
+       first_failed_at = excluded.first_failed_at,
+       locked_until = excluded.locked_until,
+       updated_at = excluded.updated_at`
+  )
+    .bind(key, nextFailures, nextFirstFailedSql, lockedUntilSql, nowSql)
+    .run();
+
+  return {
+    locked: shouldLock,
+    failures: nextFailures,
+    retryAfterSeconds: shouldLock ? Math.ceil(lockoutMs / 1000) : 0,
+  };
+}
+
 async function recordAuthFailure(env, ipHash, nowMs) {
-  if (!env || !env.DB || !ipHash) return { locked: false, retryAfterSeconds: 0 };
+  if (!env || !env.DB || !ipHash) return { locked: false, globalLocked: false, retryAfterSeconds: 0 };
   try {
-    const row = await env.DB.prepare(
-      "SELECT failed_attempts, first_failed_at FROM admin_auth_rate_limits WHERE ip_hash = ?"
-    )
-      .bind(ipHash)
-      .first();
+    const [ipResult, globalResult] = await Promise.all([
+      incrementBucketFailure(env, ipHash, RATE_LIMIT_MAX_FAILURES, RATE_LIMIT_LOCKOUT_MS, nowMs),
+      incrementBucketFailure(
+        env,
+        GLOBAL_RATE_LIMIT_KEY,
+        GLOBAL_RATE_LIMIT_MAX_FAILURES,
+        GLOBAL_RATE_LIMIT_LOCKOUT_MS,
+        nowMs
+      ),
+    ]);
 
-    const nowSql = formatSqlUtc(nowMs);
-    const firstFailedMs = row ? parseSqlUtcMs(row.first_failed_at) : NaN;
-    const withinWindow = Number.isFinite(firstFailedMs) && nowMs - firstFailedMs <= RATE_LIMIT_WINDOW_MS;
-    const nextFailures = withinWindow ? (Number(row.failed_attempts) || 0) + 1 : 1;
-    const nextFirstFailedSql = withinWindow ? row.first_failed_at : nowSql;
-    const shouldLock = nextFailures >= RATE_LIMIT_MAX_FAILURES;
-    const lockedUntilSql = shouldLock ? formatSqlUtc(nowMs + RATE_LIMIT_LOCKOUT_MS) : null;
-
-    await env.DB.prepare(
-      `INSERT INTO admin_auth_rate_limits (ip_hash, failed_attempts, first_failed_at, locked_until, updated_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(ip_hash) DO UPDATE SET
-         failed_attempts = excluded.failed_attempts,
-         first_failed_at = excluded.first_failed_at,
-         locked_until = excluded.locked_until,
-         updated_at = excluded.updated_at`
-    )
-      .bind(ipHash, nextFailures, nextFirstFailedSql, lockedUntilSql, nowSql)
-      .run();
+    if (globalResult.locked) {
+      console.error(
+        JSON.stringify({
+          event: "admin_passphrase_global_circuit_breaker_tripped",
+          failuresInWindow: globalResult.failures,
+          lockoutSeconds: globalResult.retryAfterSeconds,
+        })
+      );
+    }
 
     return {
-      locked: shouldLock,
-      retryAfterSeconds: shouldLock ? Math.ceil(RATE_LIMIT_LOCKOUT_MS / 1000) : 0,
+      locked: ipResult.locked || globalResult.locked,
+      globalLocked: globalResult.locked,
+      retryAfterSeconds: Math.max(ipResult.retryAfterSeconds, globalResult.retryAfterSeconds),
     };
   } catch {
-    return { locked: false, retryAfterSeconds: 0 };
+    return { locked: false, globalLocked: false, retryAfterSeconds: 0 };
   }
 }
 
 async function clearAuthFailures(env, ipHash) {
   if (!env || !env.DB || !ipHash) return;
   try {
-    await env.DB.prepare("DELETE FROM admin_auth_rate_limits WHERE ip_hash = ?")
-      .bind(ipHash)
+    await env.DB.prepare("DELETE FROM admin_auth_rate_limits WHERE ip_hash IN (?, ?)")
+      .bind(ipHash, GLOBAL_RATE_LIMIT_KEY)
       .run();
   } catch {
     // Ignore if table not yet created
+  }
+}
+
+export async function pruneExpiredAuthRateLimits(env) {
+  if (!env || !env.DB) return 0;
+  try {
+    const res = await env.DB.prepare(
+      `DELETE FROM admin_auth_rate_limits
+       WHERE updated_at <= datetime('now', '-1 day')
+         AND (locked_until IS NULL OR locked_until <= datetime('now'))`
+    ).run();
+    return Number(res && res.meta && res.meta.changes) || 0;
+  } catch {
+    return 0;
   }
 }
 
@@ -427,7 +491,9 @@ export async function authorizeAdminRequest(request, env, { fetchImpl = fetch, n
       authorized: false,
       status: 429,
       retryAfterSeconds: rateCheck.retryAfterSeconds,
-      error: `Too many failed admin login attempts. Please wait ${Math.ceil(rateCheck.retryAfterSeconds / 60)} minute(s) and try again.`,
+      error: rateCheck.global
+        ? `Admin passphrase login is temporarily paused due to too many failed attempts. Please wait ${Math.ceil(rateCheck.retryAfterSeconds / 60)} minute(s) and try again.`
+        : `Too many failed admin login attempts. Please wait ${Math.ceil(rateCheck.retryAfterSeconds / 60)} minute(s) and try again.`,
     };
   }
 
@@ -446,6 +512,7 @@ export async function authorizeAdminRequest(request, env, { fetchImpl = fetch, n
     JSON.stringify({
       event: "admin_passphrase_failed",
       locked: failureResult.locked,
+      globalLocked: failureResult.globalLocked,
     })
   );
 
@@ -454,7 +521,9 @@ export async function authorizeAdminRequest(request, env, { fetchImpl = fetch, n
       authorized: false,
       status: 429,
       retryAfterSeconds: failureResult.retryAfterSeconds,
-      error: "Too many failed admin login attempts. Account locked for 15 minutes.",
+      error: failureResult.globalLocked
+        ? "Admin passphrase login is temporarily paused for 15 minutes due to repeated failed attempts."
+        : "Too many failed admin login attempts. Account locked for 15 minutes.",
     };
   }
 
@@ -473,6 +542,10 @@ export function withAdminSecurityHeaders(response) {
   headers.set("X-Frame-Options", "DENY");
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Referrer-Policy", "no-referrer");
+  headers.set(
+    "Content-Security-Policy",
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+  );
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,

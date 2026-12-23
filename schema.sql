@@ -79,6 +79,20 @@ CREATE TABLE IF NOT EXISTS admin_auth_rate_limits (
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS submission_genres (
+  submission_id TEXT NOT NULL,
+  genre_name TEXT NOT NULL,
+  genre_slug TEXT NOT NULL,
+  PRIMARY KEY (submission_id, genre_slug)
+);
+
+CREATE TABLE IF NOT EXISTS submission_publications (
+  submission_id TEXT NOT NULL,
+  pub_name TEXT NOT NULL,
+  pub_slug TEXT NOT NULL,
+  PRIMARY KEY (submission_id, pub_slug)
+);
+
 CREATE INDEX IF NOT EXISTS idx_submissions_status ON submissions(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_submissions_published ON submissions(status, published_at DESC);
 CREATE INDEX IF NOT EXISTS idx_submissions_slug ON submissions(slug);
@@ -97,6 +111,10 @@ CREATE INDEX IF NOT EXISTS idx_checkout_sessions_submission
   ON submission_checkout_sessions(submission_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_checkout_sessions_pi
   ON submission_checkout_sessions(payment_intent_id);
+CREATE INDEX IF NOT EXISTS idx_submission_genres_slug
+  ON submission_genres(genre_slug, submission_id);
+CREATE INDEX IF NOT EXISTS idx_submission_publications_slug
+  ON submission_publications(pub_slug, submission_id);
 
 INSERT OR IGNORE INTO site_meta (key, value) VALUES ('data_version', '1');
 

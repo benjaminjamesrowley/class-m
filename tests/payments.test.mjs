@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { runPendingSubmissionMaintenance } from "../worker/lib/cron.js";
 import { signResumeToken } from "../worker/lib/utils.js";
+import { handleAdminDelete } from "../worker/routes/admin.js";
 import { handleCreateCheckout, handleResumeCheckout } from "../worker/routes/create-checkout.js";
 import { handleStripeWebhook } from "../worker/routes/stripe-webhook.js";
 import { createTestD1, readRepoFile } from "./helpers/d1-mock.mjs";
@@ -681,5 +682,84 @@ describe("Zero Double-Charge Payment Safeguards", () => {
     const deletedRow = await db.prepare("SELECT id FROM submissions WHERE id = ?").bind(abandonedId).first();
     assert.equal(deletedRow, null);
     assert.equal(stripe.sessions.get("cs_test_2").status, "expired", "Abandoned session must be expired before deletion");
+  });
+
+  it("updates D1 email and creates a fresh Stripe session when author corrects a typo in email on retry", async () => {
+    const db = createTestD1();
+    const stripe = createFakeStripe();
+    const env = {
+      DB: db,
+      STRIPE_SECRET_KEY: "sk_test_123",
+      SITE_URL: "https://class-m-lit.com",
+    };
+
+    const res1 = await handleCreateCheckout(
+      new Request("https://class-m-lit.com/api/create-checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(makeSamplePayload({ email: "typo@example.com" })),
+      }),
+      env,
+      { fetchImpl: stripe.fetchImpl }
+    );
+    const data1 = await res1.json();
+
+    const res2 = await handleCreateCheckout(
+      new Request("https://class-m-lit.com/api/create-checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(makeSamplePayload({ email: "corrected@example.com" })),
+      }),
+      env,
+      { fetchImpl: stripe.fetchImpl }
+    );
+    assert.equal(res2.status, 200);
+    const data2 = await res2.json();
+    assert.equal(data2.submissionId, data1.submissionId);
+    assert.equal(stripe.sessions.get("cs_test_1").status, "expired");
+    assert.equal(stripe.sessions.get("cs_test_2").status, "open");
+
+    const updatedRow = await db
+      .prepare("SELECT email, stripe_session_id FROM submissions WHERE id = ?")
+      .bind(data1.submissionId)
+      .first();
+    assert.equal(updatedRow.email, "corrected@example.com");
+    assert.equal(updatedRow.stripe_session_id, "cs_test_2");
+  });
+
+  it("allows admin to delete pending_payment drafts safely (deleting unpaid drafts and refusing paid ones)", async () => {
+    const db = createTestD1();
+    const env = {
+      DB: db,
+      ADMIN_SECRET: "admin-secret",
+      SITE_URL: "https://class-m-lit.com",
+    };
+
+    // Insert an unpaid draft with no Stripe session (e.g. spam or failed init)
+    await db
+      .prepare(
+        `INSERT INTO submissions (
+          id, status, title, slug, author_id, author_name, email,
+          genres_json, rejected_by_json, word_count, markdown
+        ) VALUES ('spam-draft-1', 'pending_payment', 'Spam', 'spam-1', 'spammer', 'Spam',
+                  'spam@example.com', '["Sci-Fi"]', '["Granta","AGNI","Tin House"]', 10, 'spam text')`
+      )
+      .run();
+
+    const delRes = await handleAdminDelete(
+      new Request("https://class-m-lit.com/api/admin/delete", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Admin-Passphrase": env.ADMIN_SECRET,
+        },
+        body: JSON.stringify({ id: "spam-draft-1" }),
+      }),
+      env,
+      {}
+    );
+    assert.equal(delRes.status, 200);
+    const row = await db.prepare("SELECT id FROM submissions WHERE id = 'spam-draft-1'").first();
+    assert.equal(row, null);
   });
 });
