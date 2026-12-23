@@ -1,4 +1,5 @@
 import { fetchCloudflareInsights } from "../lib/analytics.js";
+import { authorizeAdminRequest, buildAdminUnauthorizedResponse } from "../lib/auth.js";
 import { bumpDataVersion, bumpDataVersionStatement, purgePublicCaches } from "../lib/cache.js";
 import {
   sendAuthorDeclinedEmail,
@@ -14,7 +15,7 @@ import {
   renamePublication,
   updatePublicationNote,
 } from "../lib/publications.js";
-import { countWords, isAdminAuthorized, jsonResponse, slugify } from "../lib/utils.js";
+import { countWords, jsonResponse, slugify } from "../lib/utils.js";
 
 function parseIsoDateOnly(value) {
   if (!value) return null;
@@ -127,11 +128,9 @@ function buildTimeSeries(rows, fromDateStr, toDateStr) {
 }
 
 export async function handleAdminSubmissions(request, env) {
-  if (!(await isAdminAuthorized(request, env))) {
-    return jsonResponse(
-      { error: "Unauthorized. Enter your admin passphrase or authenticate via Cloudflare Access." },
-      401
-    );
+  const auth = await authorizeAdminRequest(request, env);
+  if (!auth.authorized) {
+    return buildAdminUnauthorizedResponse(auth);
   }
 
   if (!env.DB) {
@@ -191,11 +190,9 @@ export async function handleAdminSubmissions(request, env) {
 }
 
 export async function handleAdminInsights(request, env) {
-  if (!(await isAdminAuthorized(request, env))) {
-    return jsonResponse(
-      { error: "Unauthorized. Enter your admin passphrase or authenticate via Cloudflare Access." },
-      401
-    );
+  const auth = await authorizeAdminRequest(request, env);
+  if (!auth.authorized) {
+    return buildAdminUnauthorizedResponse(auth);
   }
 
   if (!env.DB) {
@@ -319,8 +316,9 @@ export async function handleAdminInsights(request, env) {
 }
 
 export async function handleAdminPublish(request, env, ctx) {
-  if (!(await isAdminAuthorized(request, env))) {
-    return jsonResponse({ error: "Unauthorized." }, 401);
+  const auth = await authorizeAdminRequest(request, env);
+  if (!auth.authorized) {
+    return buildAdminUnauthorizedResponse(auth);
   }
 
   if (!env.DB) {
@@ -536,8 +534,9 @@ export async function handleAdminPublish(request, env, ctx) {
 }
 
 export async function handleAdminDecline(request, env) {
-  if (!(await isAdminAuthorized(request, env))) {
-    return jsonResponse({ error: "Unauthorized." }, 401);
+  const auth = await authorizeAdminRequest(request, env);
+  if (!auth.authorized) {
+    return buildAdminUnauthorizedResponse(auth);
   }
 
   if (!env.DB) {
@@ -602,8 +601,9 @@ export async function handleAdminDecline(request, env) {
 }
 
 export async function handleAdminDelist(request, env, ctx) {
-  if (!(await isAdminAuthorized(request, env))) {
-    return jsonResponse({ error: "Unauthorized." }, 401);
+  const auth = await authorizeAdminRequest(request, env);
+  if (!auth.authorized) {
+    return buildAdminUnauthorizedResponse(auth);
   }
 
   if (!env.DB) {
@@ -678,8 +678,9 @@ export async function handleAdminDelist(request, env, ctx) {
 }
 
 export async function handleAdminDelete(request, env, ctx) {
-  if (!(await isAdminAuthorized(request, env))) {
-    return jsonResponse({ error: "Unauthorized." }, 401);
+  const auth = await authorizeAdminRequest(request, env);
+  if (!auth.authorized) {
+    return buildAdminUnauthorizedResponse(auth);
   }
 
   if (!env.DB) {
@@ -758,11 +759,9 @@ async function schedulePublicationCachePurge(request, env, ctx, slugs = []) {
 }
 
 export async function handleAdminPublications(request, env) {
-  if (!(await isAdminAuthorized(request, env))) {
-    return jsonResponse(
-      { error: "Unauthorized. Enter your admin passphrase or authenticate via Cloudflare Access." },
-      401
-    );
+  const auth = await authorizeAdminRequest(request, env);
+  if (!auth.authorized) {
+    return buildAdminUnauthorizedResponse(auth);
   }
   if (!env.DB) {
     return jsonResponse({ error: "D1 database binding (DB) is not configured." }, 503);
@@ -773,8 +772,9 @@ export async function handleAdminPublications(request, env) {
 }
 
 export async function handleAdminAddPublication(request, env, ctx) {
-  if (!(await isAdminAuthorized(request, env))) {
-    return jsonResponse({ error: "Unauthorized." }, 401);
+  const auth = await authorizeAdminRequest(request, env);
+  if (!auth.authorized) {
+    return buildAdminUnauthorizedResponse(auth);
   }
   if (!env.DB) {
     return jsonResponse({ error: "D1 database binding (DB) is not configured." }, 503);
@@ -792,8 +792,9 @@ export async function handleAdminAddPublication(request, env, ctx) {
 }
 
 export async function handleAdminRenamePublication(request, env, ctx) {
-  if (!(await isAdminAuthorized(request, env))) {
-    return jsonResponse({ error: "Unauthorized." }, 401);
+  const auth = await authorizeAdminRequest(request, env);
+  if (!auth.authorized) {
+    return buildAdminUnauthorizedResponse(auth);
   }
   if (!env.DB) {
     return jsonResponse({ error: "D1 database binding (DB) is not configured." }, 503);
@@ -824,8 +825,9 @@ export async function handleAdminRenamePublication(request, env, ctx) {
 }
 
 export async function handleAdminRemovePublication(request, env, ctx) {
-  if (!(await isAdminAuthorized(request, env))) {
-    return jsonResponse({ error: "Unauthorized." }, 401);
+  const auth = await authorizeAdminRequest(request, env);
+  if (!auth.authorized) {
+    return buildAdminUnauthorizedResponse(auth);
   }
   if (!env.DB) {
     return jsonResponse({ error: "D1 database binding (DB) is not configured." }, 503);
@@ -854,8 +856,9 @@ export async function handleAdminRemovePublication(request, env, ctx) {
 }
 
 export async function handleAdminConsolidatePublication(request, env, ctx) {
-  if (!(await isAdminAuthorized(request, env))) {
-    return jsonResponse({ error: "Unauthorized." }, 401);
+  const auth = await authorizeAdminRequest(request, env);
+  if (!auth.authorized) {
+    return buildAdminUnauthorizedResponse(auth);
   }
   if (!env.DB) {
     return jsonResponse({ error: "D1 database binding (DB) is not configured." }, 503);
@@ -883,8 +886,9 @@ export async function handleAdminConsolidatePublication(request, env, ctx) {
 }
 
 export async function handleAdminUpdatePublicationNote(request, env, ctx) {
-  if (!(await isAdminAuthorized(request, env))) {
-    return jsonResponse({ error: "Unauthorized." }, 401);
+  const auth = await authorizeAdminRequest(request, env);
+  if (!auth.authorized) {
+    return buildAdminUnauthorizedResponse(auth);
   }
   if (!env.DB) {
     return jsonResponse({ error: "D1 database binding (DB) is not configured." }, 503);

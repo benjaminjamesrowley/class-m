@@ -7,8 +7,22 @@ import {
 } from "../lib/utils.js";
 import { sendSubmissionConfirmationEmail } from "../lib/email.js";
 import { escapeHtml } from "../lib/markdown.js";
+import {
+  computeSubmissionFingerprint,
+  normalizeClientDraftId,
+  verifyAndPrepareCheckout,
+  verifyDraftSafeToDelete,
+} from "../lib/payments.js";
 
-function renderResumeStatusPage({ title, eyebrow, heading, body, ctaHref = "/submit/", ctaLabel = "GO TO SUBMISSION FORM →", status = 200 }) {
+function renderResumeStatusPage({
+  title,
+  eyebrow,
+  heading,
+  body,
+  ctaHref = "/submit/",
+  ctaLabel = "GO TO SUBMISSION FORM →",
+  status = 200,
+}) {
   const html = `<!DOCTYPE html>
 <html lang="en">
   <head>
@@ -44,33 +58,6 @@ function renderResumeStatusPage({ title, eyebrow, heading, body, ctaHref = "/sub
   });
 }
 
-async function createStripeCheckoutSession(env, { submissionId, title, email, feeCents, siteUrl }) {
-  const formBody = new URLSearchParams({
-    mode: "payment",
-    customer_email: email,
-    success_url: `${siteUrl}/submit/?status=success&session_id={CHECKOUT_SESSION_ID}`,
-    cancel_url: `${siteUrl}/submit/?status=cancelled`,
-    "line_items[0][quantity]": "1",
-    "line_items[0][price_data][currency]": "usd",
-    "line_items[0][price_data][unit_amount]": String(feeCents),
-    "line_items[0][price_data][product_data][name]": `Class-M Story Submission: ${title}`,
-    "line_items[0][price_data][product_data][description]": "Non-refundable Class-M story submission fee",
-    "metadata[submission_id]": submissionId,
-  });
-
-  const stripeRes = await fetch("https://api.stripe.com/v1/checkout/sessions", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`,
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
-    body: formBody.toString(),
-  });
-
-  const stripeData = await stripeRes.json();
-  return { ok: stripeRes.ok, status: stripeRes.status, data: stripeData };
-}
-
 function parsePromoCodes(raw) {
   return new Set(
     String(raw || "")
@@ -80,7 +67,121 @@ function parsePromoCodes(raw) {
   );
 }
 
-export async function handleCreateCheckout(request, env) {
+function isUniqueConstraintError(err) {
+  const msg = String((err && err.message) || err || "");
+  return /UNIQUE constraint failed/i.test(msg);
+}
+
+async function findExistingActiveSubmission(env, { clientDraftId, fingerprint, email, title }) {
+  if (clientDraftId && fingerprint) {
+    const exact = await env.DB.prepare(
+      `SELECT * FROM submissions
+       WHERE (client_draft_id = ? OR submission_fingerprint = ?)
+         AND status IN ('pending_payment', 'paid', 'published')
+       ORDER BY CASE WHEN status = 'published' THEN 0 WHEN status = 'paid' THEN 1 ELSE 2 END, created_at DESC
+       LIMIT 1`
+    )
+      .bind(clientDraftId, fingerprint)
+      .first();
+    if (exact) return exact;
+  } else if (clientDraftId) {
+    const byDraft = await env.DB.prepare(
+      `SELECT * FROM submissions
+       WHERE client_draft_id = ?
+         AND status IN ('pending_payment', 'paid', 'published')
+       ORDER BY CASE WHEN status = 'published' THEN 0 WHEN status = 'paid' THEN 1 ELSE 2 END, created_at DESC
+       LIMIT 1`
+    )
+      .bind(clientDraftId)
+      .first();
+    if (byDraft) return byDraft;
+  } else if (fingerprint) {
+    const byFp = await env.DB.prepare(
+      `SELECT * FROM submissions
+       WHERE submission_fingerprint = ?
+         AND status IN ('pending_payment', 'paid', 'published')
+       ORDER BY CASE WHEN status = 'published' THEN 0 WHEN status = 'paid' THEN 1 ELSE 2 END, created_at DESC
+       LIMIT 1`
+    )
+      .bind(fingerprint)
+      .first();
+    if (byFp) return byFp;
+  }
+
+  // Also check if this author already has an open pending_payment draft for the exact same title
+  // (e.g. opened a fresh browser tab without sessionStorage and edited a typo in the story).
+  const byEmailTitle = await env.DB.prepare(
+    `SELECT * FROM submissions
+     WHERE email = ? AND LOWER(TRIM(title)) = LOWER(TRIM(?)) AND status = 'pending_payment'
+     ORDER BY created_at DESC
+     LIMIT 1`
+  )
+    .bind(email, title)
+    .first();
+
+  return byEmailTitle || null;
+}
+
+function alreadyPaidJsonResponse(existing, siteUrl) {
+  if (existing && existing.status === "published") {
+    return jsonResponse({
+      alreadyPaid: true,
+      alreadyPublished: true,
+      submissionId: existing.id,
+      redirectUrl: `${siteUrl}/story/${encodeURIComponent(existing.slug)}/`,
+      message:
+        "This story has already been submitted and published — you have not been charged again.",
+    });
+  }
+  return jsonResponse({
+    alreadyPaid: true,
+    submissionId: existing ? existing.id : "",
+    redirectUrl: `${siteUrl}/submit/?status=success`,
+    message:
+      "Payment for this story has already been received and it is in our editorial queue. You have not been charged again.",
+  });
+}
+
+async function handleCheckoutOutcomeForApi(prep, { submission, siteUrl }) {
+  if (prep.outcome === "already_paid") {
+    return alreadyPaidJsonResponse(submission, siteUrl);
+  }
+  if (prep.outcome === "payment_processing") {
+    return jsonResponse({ error: prep.error, submissionId: submission.id }, 409);
+  }
+  if (prep.outcome === "checkout_in_progress") {
+    return jsonResponse({ error: prep.error, submissionId: submission.id }, 409);
+  }
+  if (prep.outcome === "uncertain_blocked") {
+    return jsonResponse({ error: prep.error, submissionId: submission.id }, 503);
+  }
+  if (prep.outcome === "stripe_unconfigured") {
+    return jsonResponse({ error: prep.error }, 503);
+  }
+  if (prep.outcome === "stripe_error") {
+    return jsonResponse({ error: prep.error || "Could not initialize Stripe checkout." }, 502);
+  }
+  if (prep.outcome === "reuse_session" || prep.outcome === "created_session") {
+    console.log(
+      JSON.stringify({
+        event:
+          prep.outcome === "reuse_session"
+            ? "submission_checkout_reused"
+            : "submission_checkout_initialized",
+        submissionId: submission.id,
+        stripeSessionId: prep.sessionId,
+      })
+    );
+    return jsonResponse({
+      checkoutUrl: prep.checkoutUrl,
+      submissionId: submission.id,
+      reusedSession: prep.outcome === "reuse_session",
+    });
+  }
+  return jsonResponse({ error: prep.error || "Could not prepare checkout." }, 500);
+}
+
+export async function handleCreateCheckout(request, env, { fetchImpl = fetch, nowMs = Date.now() } = {}) {
   let body;
   try {
     body = await request.json();
@@ -97,7 +198,9 @@ export async function handleCreateCheckout(request, env) {
   const email = String(body.email || "").trim().toLowerCase();
   const authorBio = String(body.authorBio || "").trim();
   const authorWebsite = String(body.authorWebsite || "").trim();
-  const genres = Array.isArray(body.genres) ? body.genres.map((g) => String(g).trim()).filter(Boolean) : [];
+  const genres = Array.isArray(body.genres)
+    ? body.genres.map((g) => String(g).trim()).filter(Boolean)
+    : [];
   const rejectedBy = Array.isArray(body.rejectedBy)
     ? body.rejectedBy.map((r) => String(r).trim()).filter(Boolean)
     : [];
@@ -108,6 +211,7 @@ export async function handleCreateCheckout(request, env) {
   const referralSource = String(body.referralSource || "").trim().slice(0, 100);
   const referralDetail = String(body.referralDetail || "").trim().slice(0, 140);
   const rawPromoCode = String(body.promoCode || "").trim().toUpperCase();
+  const clientDraftId = normalizeClientDraftId(body.clientDraftId);
   const wordCount = countWords(markdown);
 
   if (!title) return jsonResponse({ error: "Story title is required." }, 400);
@@ -125,7 +229,10 @@ export async function handleCreateCheckout(request, env) {
     return jsonResponse({ error: "Story text is required." }, 400);
   }
   if (wordCount > maxWords) {
-    return jsonResponse({ error: `Story exceeds the ${maxWords}-word limit (${wordCount} words).` }, 400);
+    return jsonResponse(
+      { error: `Story exceeds the ${maxWords}-word limit (${wordCount} words).` },
+      400
+    );
   }
   if (!body.rightsConfirmed || !body.feeConfirmed) {
     return jsonResponse({ error: "You must confirm rights and the submission terms." }, 400);
@@ -151,11 +258,174 @@ export async function handleCreateCheckout(request, env) {
     appliedPromoCode = rawPromoCode;
   }
 
+  const siteUrl = (env.SITE_URL || new URL(request.url).origin).replace(/\/+$/, "");
+  const fingerprint = await computeSubmissionFingerprint({ email, title, markdown });
+
+  // 1. Check whether this exact story / draft already exists in an active state
+  let existing = await findExistingActiveSubmission(env, {
+    clientDraftId,
+    fingerprint,
+    email,
+    title,
+  });
+
+  if (existing) {
+    if (existing.status === "paid" || existing.status === "published") {
+      return alreadyPaidJsonResponse(existing, siteUrl);
+    }
+
+    if (existing.status === "pending_payment") {
+      // Converting an existing pending_payment draft to a promo code:
+      // first verify with Stripe that it wasn't already paid, and expire any open Stripe session
+      // so the author cannot accidentally pay in another tab!
+      if (appliedPromoCode) {
+        const safety = await verifyDraftSafeToDelete(env, existing, { siteUrl, fetchImpl });
+        if (safety.action === "reconciled_paid") {
+          return alreadyPaidJsonResponse(existing, siteUrl);
+        }
+        if (!safety.safeToDelete) {
+          return jsonResponse(
+            {
+              error:
+                "We could not safely close your existing Stripe checkout session before applying the promo code. Please wait a minute and try again so you cannot be charged.",
+            },
+            503
+          );
+        }
+
+        const promoUpdate = await env.DB.prepare(
+          `UPDATE submissions
+           SET status = 'paid',
+               title = ?, author_name = ?, author_bio = ?, author_website = ?,
+               genres_json = ?, rejected_by_json = ?, suggested_publications_json = ?,
+               word_count = ?, markdown = ?, referral_source = ?, referral_detail = ?,
+               promo_code = ?, stripe_session_id = ?, payment_status_detail = 'promo',
+               submission_fingerprint = ?,
+               client_draft_id = CASE WHEN ? != '' THEN ? ELSE client_draft_id END,
+               checkout_lock_until = NULL,
+               updated_at = datetime('now')
+           WHERE id = ? AND status = 'pending_payment'`
+        )
+          .bind(
+            title,
+            authorName,
+            authorBio,
+            authorWebsite,
+            JSON.stringify(genres),
+            JSON.stringify(rejectedBy),
+            JSON.stringify(suggestedPublications),
+            wordCount,
+            markdown,
+            referralSource,
+            referralDetail,
+            appliedPromoCode,
+            `promo:${appliedPromoCode}`,
+            fingerprint,
+            clientDraftId,
+            clientDraftId,
+            existing.id
+          )
+          .run();
+
+        if (!promoUpdate || !promoUpdate.meta || promoUpdate.meta.changes === 0) {
+          return alreadyPaidJsonResponse(existing, siteUrl);
+        }
+
+        let emailResult = null;
+        try {
+          emailResult = await sendSubmissionConfirmationEmail(env, {
+            to: email,
+            authorName,
+            title,
+            submissionId: existing.id,
+            wordCount,
+            genres,
+            rejectedBy,
+            promoCode: appliedPromoCode,
+            siteUrl,
+          });
+        } catch (err) {
+          emailResult = { sent: false, error: err instanceof Error ? err.message : String(err) };
+        }
+
+        return jsonResponse({
+          freeSubmission: true,
+          redirectUrl: `${siteUrl}/submit/?status=success&promo=1`,
+          submissionId: existing.id,
+          emailResult,
+        });
+      }
+
+      // Standard Stripe Checkout on an existing pending_payment draft:
+      // Reuse existing open session if title/email are unchanged; otherwise confirm it's expired first.
+      const allowReuseOpen =
+        String(existing.title || "").trim() === title &&
+        String(existing.email || "").trim().toLowerCase() === email;
+
+      const prep = await verifyAndPrepareCheckout(env, {
+        submission: existing,
+        title,
+        email,
+        feeCents,
+        siteUrl,
+        allowReuseOpen,
+        fetchImpl,
+        nowMs,
+      });
+
+      if (prep.outcome === "reuse_session" || prep.outcome === "created_session") {
+        // Persist any latest edits made by the author while still pending_payment
+        try {
+          await env.DB.prepare(
+            `UPDATE submissions
+             SET title = ?, author_name = ?, author_bio = ?, author_website = ?,
+                 genres_json = ?, rejected_by_json = ?, suggested_publications_json = ?,
+                 word_count = ?, markdown = ?, referral_source = ?, referral_detail = ?,
+                 submission_fingerprint = ?,
+                 client_draft_id = CASE WHEN ? != '' THEN ? ELSE client_draft_id END,
+                 updated_at = datetime('now')
+             WHERE id = ? AND status = 'pending_payment'`
+          )
+            .bind(
+              title,
+              authorName,
+              authorBio,
+              authorWebsite,
+              JSON.stringify(genres),
+              JSON.stringify(rejectedBy),
+              JSON.stringify(suggestedPublications),
+              wordCount,
+              markdown,
+              referralSource,
+              referralDetail,
+              fingerprint,
+              clientDraftId,
+              clientDraftId,
+              existing.id
+            )
+            .run();
+        } catch (err) {
+          if (!isUniqueConstraintError(err)) {
+            console.error(
+              JSON.stringify({
+                event: "draft_update_warning",
+                submissionId: existing.id,
+                error: err instanceof Error ? err.message : String(err),
+              })
+            );
+          }
+        }
+      }
+
+      return handleCheckoutOutcomeForApi(prep, { submission: existing, siteUrl });
+    }
+  }
+
+  // 2. Brand-new submission
   const submissionId = crypto.randomUUID();
   const baseSlug = slugify(title) || `star-${submissionId.slice(0, 8)}`;
   const slug = `${baseSlug}-${submissionId.slice(0, 4)}`;
 
-  // Reuse authorId if this email has submitted before, otherwise derive from authorName
   const existingAuthor = await env.DB.prepare(
     "SELECT author_id FROM submissions WHERE email = ? ORDER BY created_at DESC LIMIT 1"
   )
@@ -167,38 +437,54 @@ export async function handleCreateCheckout(request, env) {
     slugify(authorName) ||
     `author-${submissionId.slice(0, 6)}`;
 
-  const siteUrl = (env.SITE_URL || new URL(request.url).origin).replace(/\/+$/, "");
-
   // Free submission via valid promo code -> skip Stripe and land directly in /admin queue
   if (appliedPromoCode) {
-    await env.DB.prepare(
-      `INSERT INTO submissions (
-        id, status, title, slug, author_id, author_name, email,
-        author_bio, author_website, genres_json, rejected_by_json,
-        suggested_publications_json, word_count, markdown,
-        referral_source, referral_detail, promo_code, stripe_session_id
-      ) VALUES (?, 'paid', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-      .bind(
-        submissionId,
-        title,
-        slug,
-        authorId,
-        authorName,
-        email,
-        authorBio,
-        authorWebsite,
-        JSON.stringify(genres),
-        JSON.stringify(rejectedBy),
-        JSON.stringify(suggestedPublications),
-        wordCount,
-        markdown,
-        referralSource,
-        referralDetail,
-        appliedPromoCode,
-        `promo:${appliedPromoCode}`
+    try {
+      await env.DB.prepare(
+        `INSERT INTO submissions (
+          id, status, title, slug, author_id, author_name, email,
+          author_bio, author_website, genres_json, rejected_by_json,
+          suggested_publications_json, word_count, markdown,
+          referral_source, referral_detail, promo_code, stripe_session_id,
+          payment_status_detail, client_draft_id, submission_fingerprint
+        ) VALUES (?, 'paid', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'promo', ?, ?)`
       )
-      .run();
+        .bind(
+          submissionId,
+          title,
+          slug,
+          authorId,
+          authorName,
+          email,
+          authorBio,
+          authorWebsite,
+          JSON.stringify(genres),
+          JSON.stringify(rejectedBy),
+          JSON.stringify(suggestedPublications),
+          wordCount,
+          markdown,
+          referralSource,
+          referralDetail,
+          appliedPromoCode,
+          `promo:${appliedPromoCode}`,
+          clientDraftId,
+          fingerprint
+        )
+        .run();
+    } catch (err) {
+      if (isUniqueConstraintError(err)) {
+        const winner = await findExistingActiveSubmission(env, {
+          clientDraftId,
+          fingerprint,
+          email,
+          title,
+        });
+        if (winner && (winner.status === "paid" || winner.status === "published")) {
+          return alreadyPaidJsonResponse(winner, siteUrl);
+        }
+      }
+      throw err;
+    }
 
     let emailResult = null;
     try {
@@ -241,67 +527,98 @@ export async function handleCreateCheckout(request, env) {
     });
   }
 
-  // Standard Stripe Checkout flow
+  // Standard Stripe Checkout flow: ALWAYS insert D1 row FIRST before calling Stripe!
   if (!env.STRIPE_SECRET_KEY) {
     return jsonResponse({ error: "Server is missing STRIPE_SECRET_KEY." }, 503);
   }
 
-  const { ok: stripeOk, status: stripeStatus, data: stripeData } = await createStripeCheckoutSession(
-    env,
-    { submissionId, title, email, feeCents, siteUrl }
-  );
-  if (!stripeOk || !stripeData.url) {
-    console.error(
-      JSON.stringify({
-        event: "stripe_checkout_failed",
-        status: stripeStatus,
-        error: stripeData && stripeData.error ? stripeData.error.message : "unknown",
-      })
-    );
-    return jsonResponse({ error: "Could not initialize Stripe checkout." }, 502);
+  try {
+    await env.DB.prepare(
+      `INSERT INTO submissions (
+        id, status, title, slug, author_id, author_name, email,
+        author_bio, author_website, genres_json, rejected_by_json,
+        suggested_publications_json, word_count, markdown,
+        referral_source, referral_detail, promo_code, stripe_session_id,
+        client_draft_id, submission_fingerprint
+      ) VALUES (?, 'pending_payment', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', NULL, ?, ?)`
+    )
+      .bind(
+        submissionId,
+        title,
+        slug,
+        authorId,
+        authorName,
+        email,
+        authorBio,
+        authorWebsite,
+        JSON.stringify(genres),
+        JSON.stringify(rejectedBy),
+        JSON.stringify(suggestedPublications),
+        wordCount,
+        markdown,
+        referralSource,
+        referralDetail,
+        clientDraftId,
+        fingerprint
+      )
+      .run();
+  } catch (err) {
+    if (isUniqueConstraintError(err)) {
+      // Concurrent millisecond race: another request just created the active row for this exact draft/story.
+      const winner = await findExistingActiveSubmission(env, {
+        clientDraftId,
+        fingerprint,
+        email,
+        title,
+      });
+      if (winner) {
+        if (winner.status === "paid" || winner.status === "published") {
+          return alreadyPaidJsonResponse(winner, siteUrl);
+        }
+        const prep = await verifyAndPrepareCheckout(env, {
+          submission: winner,
+          title,
+          email,
+          feeCents,
+          siteUrl,
+          allowReuseOpen: true,
+          fetchImpl,
+          nowMs,
+        });
+        return handleCheckoutOutcomeForApi(prep, { submission: winner, siteUrl });
+      }
+    }
+    throw err;
   }
 
-  await env.DB.prepare(
-    `INSERT INTO submissions (
-      id, status, title, slug, author_id, author_name, email,
-      author_bio, author_website, genres_json, rejected_by_json,
-      suggested_publications_json, word_count, markdown,
-      referral_source, referral_detail, promo_code, stripe_session_id
-    ) VALUES (?, 'pending_payment', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)`
-  )
-    .bind(
-      submissionId,
-      title,
-      slug,
-      authorId,
-      authorName,
-      email,
-      authorBio,
-      authorWebsite,
-      JSON.stringify(genres),
-      JSON.stringify(rejectedBy),
-      JSON.stringify(suggestedPublications),
-      wordCount,
-      markdown,
-      referralSource,
-      referralDetail,
-      stripeData.id
-    )
-    .run();
+  const inserted = {
+    id: submissionId,
+    status: "pending_payment",
+    title,
+    slug,
+    email,
+    stripe_session_id: null,
+  };
 
-  console.log(
-    JSON.stringify({
-      event: "submission_checkout_initialized",
-      submissionId,
-      stripeSessionId: stripeData.id,
-      wordCount,
-    })
-  );
+  const prep = await verifyAndPrepareCheckout(env, {
+    submission: inserted,
+    title,
+    email,
+    feeCents,
+    siteUrl,
+    allowReuseOpen: true,
+    fetchImpl,
+    nowMs,
+  });
 
-  return jsonResponse({ checkoutUrl: stripeData.url, submissionId });
+  return handleCheckoutOutcomeForApi(prep, { submission: inserted, siteUrl });
 }
 
-export async function handleResumeCheckout(request, env) {
+export async function handleResumeCheckout(
+  request,
+  env,
+  { fetchImpl = fetch, nowMs = Date.now() } = {}
+) {
   if (!env.DB) {
     return renderResumeStatusPage({
       title: "Service Unavailable",
@@ -328,7 +645,7 @@ export async function handleResumeCheckout(request, env) {
   }
 
   const row = await env.DB.prepare(
-    "SELECT id, status, title, slug, email FROM submissions WHERE id = ? LIMIT 1"
+    "SELECT id, status, title, slug, email, stripe_session_id FROM submissions WHERE id = ? LIMIT 1"
   )
     .bind(submissionId)
     .first();
@@ -391,48 +708,85 @@ export async function handleResumeCheckout(request, env) {
 
   const feeCents = Number(env.SUBMISSION_FEE_CENTS) || 300;
   const siteUrl = (env.SITE_URL || url.origin).replace(/\/+$/, "");
-  const { ok: stripeOk, status: stripeStatus, data: stripeData } = await createStripeCheckoutSession(
-    env,
-    {
-      submissionId: row.id,
-      title: row.title,
-      email: row.email,
-      feeCents,
-      siteUrl,
-    }
-  );
 
-  if (!stripeOk || !stripeData.url) {
-    console.error(
-      JSON.stringify({
-        event: "stripe_resume_checkout_failed",
-        submissionId: row.id,
-        status: stripeStatus,
-        error: stripeData && stripeData.error ? stripeData.error.message : "unknown",
-      })
-    );
+  const prep = await verifyAndPrepareCheckout(env, {
+    submission: row,
+    title: row.title,
+    email: row.email,
+    feeCents,
+    siteUrl,
+    allowReuseOpen: true,
+    fetchImpl,
+    nowMs,
+  });
+
+  if (prep.outcome === "already_paid") {
     return renderResumeStatusPage({
-      title: "Checkout Error",
-      eyebrow: "CHECKOUT ERROR // 502",
-      heading: "Could Not Open Stripe Checkout",
-      body: "We hit a snag starting a new payment session. Please try this link again in a moment, or email admin@class-m-lit.com.",
-      status: 502,
+      title: "Already Submitted",
+      eyebrow: "QUEUED FOR REVIEW",
+      heading: "Payment Already Received",
+      body: `"${row.title}" has already been paid for and is in our editorial queue—no further payment is needed.`,
+      ctaHref: "/",
+      ctaLabel: "EXPLORE THE STARFIELD →",
+      status: 200,
     });
   }
 
-  await env.DB.prepare(
-    "UPDATE submissions SET stripe_session_id = ?, updated_at = datetime('now') WHERE id = ? AND status = 'pending_payment'"
-  )
-    .bind(stripeData.id, row.id)
-    .run();
+  if (prep.outcome === "payment_processing") {
+    return renderResumeStatusPage({
+      title: "Payment Processing",
+      eyebrow: "PAYMENT IN PROGRESS",
+      heading: "Your Payment Is Already Processing",
+      body: `We found a payment already processing for "${row.title}". We did not start a new checkout so you cannot be charged twice.`,
+      ctaHref: "/",
+      ctaLabel: "EXPLORE THE STARFIELD →",
+      status: 200,
+    });
+  }
 
-  console.log(
-    JSON.stringify({
-      event: "submission_checkout_resumed",
-      submissionId: row.id,
-      stripeSessionId: stripeData.id,
-    })
-  );
+  if (prep.outcome === "checkout_in_progress") {
+    return renderResumeStatusPage({
+      title: "Checkout Opening",
+      eyebrow: "CHECKOUT IN PROGRESS // 409",
+      heading: "Your Checkout Is Already Opening",
+      body: "A payment session is already being prepared for this draft. Please wait a few seconds and refresh this page if you were not redirected.",
+      ctaHref: request.url,
+      ctaLabel: "TRY AGAIN →",
+      status: 409,
+    });
+  }
 
-  return Response.redirect(stripeData.url, 303);
+  if (prep.outcome === "uncertain_blocked") {
+    return renderResumeStatusPage({
+      title: "Payment Verification Paused",
+      eyebrow: "SAFEGUARD ACTIVE // 503",
+      heading: "Could Not Verify Previous Checkout",
+      body: "We could not verify your existing checkout status with Stripe, so we did not open a new payment page to guarantee you cannot be charged twice. Please try this link again in a minute, or email admin@class-m-lit.com.",
+      ctaHref: request.url,
+      ctaLabel: "RETRY RESUME LINK →",
+      status: 503,
+    });
+  }
+
+  if (prep.outcome === "reuse_session" || prep.outcome === "created_session") {
+    console.log(
+      JSON.stringify({
+        event:
+          prep.outcome === "reuse_session"
+            ? "submission_checkout_resumed_existing"
+            : "submission_checkout_resumed_new",
+        submissionId: row.id,
+        stripeSessionId: prep.sessionId,
+      })
+    );
+    return Response.redirect(prep.checkoutUrl, 303);
+  }
+
+  return renderResumeStatusPage({
+    title: "Checkout Error",
+    eyebrow: "CHECKOUT ERROR // 502",
+    heading: "Could Not Open Stripe Checkout",
+    body: "We hit a snag starting a payment session. You have not been charged. Please try this link again in a moment, or email admin@class-m-lit.com.",
+    status: 502,
+  });
 }

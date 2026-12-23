@@ -1,4 +1,5 @@
 import { renderMarkdown } from "./markdown.js";
+import { authorizeAdminRequest, timingSafeSecretEqual } from "./auth.js";
 
 export function jsonResponse(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
@@ -104,42 +105,11 @@ export function storyRowToDetail(row) {
   };
 }
 
-async function timingSafeSecretEqual(provided, expected) {
-  if (!provided || !expected) return false;
-  const encoder = new TextEncoder();
-  const [aHash, bHash] = await Promise.all([
-    crypto.subtle.digest("SHA-256", encoder.encode(String(provided))),
-    crypto.subtle.digest("SHA-256", encoder.encode(String(expected))),
-  ]);
-  return crypto.subtle.timingSafeEqual(aHash, bHash);
-}
+export { timingSafeSecretEqual };
 
 export async function isAdminAuthorized(request, env) {
-  // 1. Cloudflare Access (production custom domain or Zero Trust)
-  const cfEmail = request.headers.get("Cf-Access-Authenticated-User-Email");
-  if (cfEmail) return true;
-
-  // 2. Built-in passphrase via X-Admin-Passphrase (avoids colliding with Basic Auth on staging) or Authorization: Bearer
-  if (env.ADMIN_SECRET) {
-    const headerPassphrase = (request.headers.get("X-Admin-Passphrase") || "").trim();
-    if (headerPassphrase && (await timingSafeSecretEqual(headerPassphrase, env.ADMIN_SECRET))) {
-      return true;
-    }
-    const authHeader = request.headers.get("Authorization") || "";
-    const match = authHeader.match(/^Bearer\s+(.+)$/i);
-    if (match && (await timingSafeSecretEqual(match[1].trim(), env.ADMIN_SECRET))) {
-      return true;
-    }
-  }
-
-  // 3. Local dev opt-in only
-  if (env.ADMIN_BYPASS_LOCAL === "true") {
-    const url = new URL(request.url);
-    if (url.hostname === "localhost" || url.hostname === "127.0.0.1") {
-      return true;
-    }
-  }
-  return false;
+  const result = await authorizeAdminRequest(request, env);
+  return Boolean(result && result.authorized);
 }
 
 // Web Crypto Stripe Webhook HMAC-SHA256 verification (with 5-minute replay tolerance)

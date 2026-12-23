@@ -612,10 +612,16 @@
         headers: buildAuthHeaders(),
       });
       const data = await res.json().catch(() => ({}));
-      if (res.status === 401) {
+      if (res.status === 401 || res.status === 403 || res.status === 429) {
         const hadToken = Boolean(getStoredToken());
-        setStoredToken("");
-        showAuthGate(fromLogin || hadToken ? "Invalid admin passphrase. Please try again." : "");
+        if (res.status === 401) setStoredToken("");
+        const fallbackMsg =
+          res.status === 401
+            ? fromLogin || hadToken
+              ? "Invalid admin passphrase. Please try again."
+              : ""
+            : data.error || `Access denied (HTTP ${res.status}).`;
+        showAuthGate(data.error && (fromLogin || hadToken || res.status !== 401) ? data.error : fallbackMsg);
         return false;
       }
       if (!res.ok) {
@@ -1419,10 +1425,16 @@
         headers: buildAuthHeaders(),
       });
       const data = await res.json().catch(() => ({}));
-      if (res.status === 401) {
+      if (res.status === 401 || res.status === 403 || res.status === 429) {
         const hadToken = Boolean(getStoredToken());
-        setStoredToken("");
-        showAuthGate(fromLogin || hadToken ? "Invalid admin passphrase. Please try again." : "");
+        if (res.status === 401) setStoredToken("");
+        const fallbackMsg =
+          res.status === 401
+            ? fromLogin || hadToken
+              ? "Invalid admin passphrase. Please try again."
+              : ""
+            : data.error || `Access denied (HTTP ${res.status}).`;
+        showAuthGate(data.error && (fromLogin || hadToken || res.status !== 401) ? data.error : fallbackMsg);
         return false;
       }
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
@@ -2057,10 +2069,16 @@
         headers: buildAuthHeaders(),
       });
       const data = await res.json().catch(() => ({}));
-      if (res.status === 401) {
+      if (res.status === 401 || res.status === 403 || res.status === 429) {
         const hadToken = Boolean(getStoredToken());
-        setStoredToken("");
-        showAuthGate(fromLogin || hadToken ? "Invalid admin passphrase. Please try again." : "");
+        if (res.status === 401) setStoredToken("");
+        const fallbackMsg =
+          res.status === 401
+            ? fromLogin || hadToken
+              ? "Invalid admin passphrase. Please try again."
+              : ""
+            : data.error || `Access denied (HTTP ${res.status}).`;
+        showAuthGate(data.error && (fromLogin || hadToken || res.status !== 401) ? data.error : fallbackMsg);
         return false;
       }
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
