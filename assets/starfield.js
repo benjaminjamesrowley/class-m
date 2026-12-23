@@ -12,7 +12,6 @@
   const constellationsToggle = document.getElementById("constellations-toggle");
   const constellationsDrawer = document.getElementById("constellations-drawer");
   const drawerCloseBtn = document.getElementById("drawer-close-btn");
-  const randomStarBtn = document.getElementById("random-star-btn");
   const zoomInBtn = document.getElementById("zoom-in-btn");
   const zoomOutBtn = document.getElementById("zoom-out-btn");
   const welcomeOpenBtn = document.getElementById("welcome-open-btn");
@@ -1839,11 +1838,28 @@
       }
       return;
     }
+    if (event.metaKey || event.ctrlKey || event.altKey) {
+      // Ignore OS/browser shortcuts (e.g. Cmd+S on macOS suppresses keyup and steals focus)
+      pressedKeys.clear();
+      return;
+    }
     pressedKeys.add(event.code);
   });
 
   window.addEventListener("keyup", (event) => {
+    if (event.key === "Meta" || event.key === "Control" || event.key === "Alt") {
+      pressedKeys.clear();
+      return;
+    }
     pressedKeys.delete(event.code);
+  });
+
+  window.addEventListener("blur", () => {
+    pressedKeys.clear();
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) pressedKeys.clear();
   });
 
   // HUD Button actions
@@ -1870,14 +1886,6 @@
     event.preventDefault();
     closeStoryOverlay({ pushHistory: false });
     applyFilter({ genres: [], venues: [], venueMode: "all", author: "" }, { autoFocus: false });
-  });
-
-  randomStarBtn.addEventListener("click", () => {
-    const pool = getMatchingStories();
-    const list = pool.length ? pool : stories;
-    if (!list.length) return;
-    const pick = list[Math.floor(Math.random() * list.length)];
-    openStoryOverlay(pick);
   });
 
   zoomInBtn.addEventListener("click", () => {

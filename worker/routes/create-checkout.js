@@ -143,7 +143,7 @@ export async function handleCreateCheckout(request, env) {
       return jsonResponse(
         {
           error:
-            "Invalid promo code. Clear the promo code field to proceed with $3 checkout, or check your spelling.",
+            "Invalid promo code. Clear the promo code field to proceed with checkout, or check your spelling.",
         },
         400
       );
@@ -241,7 +241,7 @@ export async function handleCreateCheckout(request, env) {
     });
   }
 
-  // Standard $3 Stripe Checkout flow
+  // Standard Stripe Checkout flow
   if (!env.STRIPE_SECRET_KEY) {
     return jsonResponse({ error: "Server is missing STRIPE_SECRET_KEY." }, 503);
   }

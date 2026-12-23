@@ -23,12 +23,11 @@
     </div>
 
     <nav class="hud-nav" aria-label="Primary navigation">
-      <a href="/about/" class="hud-btn">ABOUT</a>
+      <button type="button" class="hud-btn" id="welcome-open-btn" aria-haspopup="dialog" aria-controls="welcome-overlay">
+        ABOUT
+      </button>
       <button type="button" class="hud-btn" id="constellations-toggle" aria-expanded="false" aria-controls="constellations-drawer">
         CONSTELLATIONS
-      </button>
-      <button type="button" class="hud-btn" id="random-star-btn" title="Jump to a random story">
-        RANDOM STORY
       </button>
       <a href="/submit/" class="hud-btn hud-btn--accent">SUBMIT</a>
     </nav>
@@ -52,21 +51,21 @@
   <!-- Constellations / Filter Drawer -->
   <aside id="constellations-drawer" class="constellations-drawer" hidden aria-label="Filter stars into constellations">
     <div class="drawer-header">
-      <h2>CONSTELLATION SCANNER</h2>
+      <h2>CONSTELLATIONS</h2>
       <button type="button" class="icon-btn" id="drawer-close-btn" aria-label="Close constellations panel">×</button>
     </div>
 
     <p class="drawer-intro">
-      A <strong>constellation</strong> links every story in the sky that shares a genre, an author, or the publications that rejected it—dimming the rest of the field and giving the group its own shareable URL.
+      Filter by genre, author, or rejector to illuminate a connected constellation of stories.
     </p>
 
     <div class="drawer-section">
-      <label for="star-search-input" class="drawer-label">SEARCH SKY</label>
+      <label for="star-search-input" class="drawer-label">SEARCH</label>
       <input
         id="star-search-input"
         type="search"
         class="retro-input"
-        placeholder="Title, author, or journal..."
+        placeholder="Title, author, or rejector..."
         autocomplete="off"
       >
       <ul id="star-search-results" class="search-results" hidden></ul>
@@ -103,19 +102,18 @@
   <!-- Bottom Telemetry & Controls HUD -->
   <footer class="hud-bottom">
     <div class="hud-telemetry" id="hud-telemetry">
-      <span>AVAILABLE STORIES <strong id="star-count">—</strong></span>
+      <span>UNIQUE STORIES: <strong id="star-count">—</strong></span>
     </div>
 
     <div class="hud-controls-hint">
       <span>DRAG / ARROWS: PAN</span>
-      <span class="hud-sep">·</span>
+      <span class="hud-sep">|</span>
       <span>SCROLL / PINCH: ZOOM</span>
-      <span class="hud-sep">·</span>
+      <span class="hud-sep">|</span>
       <span>CLICK STAR: READ</span>
     </div>
 
     <div class="hud-zoom-controls">
-      <button type="button" class="hud-btn hud-btn--small" id="welcome-open-btn" aria-label="Show Class-M guide" title="About Class-M & controls">?</button>
       <button type="button" class="hud-btn hud-btn--small" id="zoom-out-btn" aria-label="Zoom out">−</button>
       <button type="button" class="hud-btn hud-btn--small" id="zoom-in-btn" aria-label="Zoom in">+</button>
     </div>
@@ -178,7 +176,7 @@
       <div class="story-modal-header">
         <div class="story-modal-coords">
           <span class="red-dwarf-dot" aria-hidden="true"></span>
-          <span>CLASS-M // SIGNAL BRIEFING</span>
+          <span>CLASS-M // MISSION STATEMENT</span>
         </div>
         <div class="story-modal-actions">
           <button type="button" class="icon-btn" id="welcome-close-btn" aria-label="Close welcome briefing">×</button>
@@ -186,24 +184,25 @@
       </div>
 
       <div class="welcome-modal-body">
-        <p class="eyebrow">SPECTRAL CLASSIFICATION // M-TYPE</p>
-        <h1 id="welcome-title" class="welcome-title">A Sky for the Stories No One Else Wanted</h1>
+        <p class="eyebrow">SMALL STARS // SMALL STORIES</p>
+        <h1 id="welcome-title" class="welcome-title">A Home for the Stories No One Else Wanted</h1>
         <p class="welcome-copy">
-          In astronomy, <strong>Class-M stars</strong> are red dwarfs: they make up most of the galaxy, yet our view of the night sky is dominated by the handful of giants that shine the brightest.
+          Despite making up about three-quarters of our galaxy, class-M stars are too small to see from Earth with the naked eye. Our perception of the night sky is dominated by the handful of giants that shine the brightest.
         </p>
         <p class="welcome-copy">
-          Every star floating in this 3D archive is a short story rejected by at least <strong>{{ site.minRejections }} publications</strong>. Drift through the field, filter by genre or the magazines that said no to reveal constellations, and click any star to read.
+          Literature is much the same. For every story accepted by <em>The London Magazine</em> or <em>The New Yorker</em>, thousands more end up collecting dust in archival drawers marked <em>Rejected</em>.
+        </p>
+        <p class="welcome-copy">
+          But there is immense beauty in those forgotten things. They deserve not just to be considered, but celebrated and loved. This site is dedicated to the stars and stories most people ignore.
         </p>
 
-        <ul class="welcome-legend">
-          <li><strong>PAN &amp; FLY:</strong> Drag or use arrow keys to pan; scroll, pinch, or press <code>+</code>/<code>−</code> to zoom in 3D.</li>
-          <li><strong>READ THE STARS:</strong> Larger stars are longer stories; orbital vector rings mark deeper rejection histories.</li>
-          <li><strong>CONSTELLATIONS:</strong> Open <em>Constellations</em> to filter by genre, author, or multiple publications.</li>
-        </ul>
+        <p class="welcome-legend">
+          Each star on this site represents a story <strong>rejected</strong> by at least three of the more "prestigious" publications. Pan or zoom around the starfield, or view "constellations" linked by author, genre, or rejector.
+        </p>
 
         <div class="welcome-actions">
           <button type="button" class="hud-btn hud-btn--accent welcome-cta" id="welcome-enter-btn">
-            ENTER THE STARFIELD ✦
+            BROWSE THE STARFIELD ✦
           </button>
           <a href="/submit/" class="hud-btn">SUBMIT A STORY</a>
         </div>

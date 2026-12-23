@@ -6,7 +6,7 @@ Built with **Eleventy 3** (static UI shell) + vanilla JS/CSS + **Cloudflare Work
 
 ## Architecture Overview
 
-- **Eleventy (`npm run build`)** builds only the lightweight static shell (`/`, `/about/`, `/submit/`, `/admin/`, CSS, and JS). It never needs to rebuild when stories are published, edited, delisted, or deleted.
+- **Eleventy (`npm run build`)** builds only the lightweight static shell (`/`, `/submit/`, `/admin/`, CSS, and JS). It never needs to rebuild when stories are published, edited, delisted, or deleted.
 - **Cloudflare D1 (`DB`)** is the source of truth for submissions, published stories (with pre-rendered safe HTML), author profiles, and dynamically approved rejection venues.
 - **Cloudflare Worker (`worker/index.js`)** serves:
   - `GET /api/stories` — lightweight metadata-only star catalog (edge-cached, purged on publish/delist/delete)

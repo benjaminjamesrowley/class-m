@@ -555,14 +555,10 @@ a:hover {
 }
 
 .welcome-legend {
-  list-style: none;
   margin: 18px 0 22px;
   padding: 14px 16px;
   border: 1px dashed var(--vector-line);
   background: rgba(5, 6, 8, 0.65);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
   font-size: 0.74rem;
   line-height: 1.55;
   color: var(--ink-muted);
@@ -840,7 +836,7 @@ a:hover {
 }
 
 /* ==========================================================================
-   SUBPAGES (/about/, /submit/, /admin/)
+   SUBPAGES (/submit/, /admin/)
    ========================================================================== */
 
 .subpage-shell {
@@ -1060,9 +1056,12 @@ a:hover {
 }
 
 .md-preview-box {
+  width: 100%;
+  max-width: none;
   min-height: 280px;
   padding: 18px;
   border: 1px solid var(--vector-line-strong);
+  border-radius: var(--radius);
   background: rgba(5, 6, 8, 0.85);
 }
 
@@ -1151,6 +1150,19 @@ a:hover {
   letter-spacing: 0.02em;
   padding: 10px 12px;
   gap: 4px;
+  scroll-margin-top: 12px;
+}
+
+.admin-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.admin-mobile-close-btn {
+  display: none;
 }
 
 .admin-queue-item.is-selected {
@@ -1809,6 +1821,27 @@ a:hover {
 
   .admin-layout {
     grid-template-columns: 1fr;
+  }
+
+  .admin-queue-list {
+    max-height: none;
+    overflow-y: visible;
+  }
+
+  #admin-editor-panel.is-empty-mobile {
+    display: none;
+  }
+
+  #admin-editor-panel.is-inline-mobile {
+    padding: 16px 14px;
+    margin: -4px 0 8px;
+    border-color: var(--dwarf-red);
+    border-left-width: 3px;
+    background: rgba(12, 15, 22, 0.98);
+  }
+
+  #admin-editor-panel.is-inline-mobile .admin-mobile-close-btn {
+    display: inline-flex;
   }
 
   .kpi-grid {

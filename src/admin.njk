@@ -70,7 +70,12 @@ eleventyExcludeFromCollections: true
       </section>
 
       <section class="subpage-card" id="admin-editor-panel">
-        <p class="eyebrow">EDITORIAL CONSOLE</p>
+        <div class="admin-editor-head">
+          <p class="eyebrow" style="margin: 0;">EDITORIAL CONSOLE</p>
+          <button type="button" id="admin-editor-close-btn" class="hud-btn hud-btn--tiny admin-mobile-close-btn" aria-label="Collapse story editor">
+            CLOSE ×
+          </button>
+        </div>
         <p class="form-hint" id="admin-empty-msg">
           Select a submission on the left to read, edit its Markdown or frontmatter, approve newly suggested journals, publish, decline, delist, or delete it.
         </p>
