@@ -37,6 +37,16 @@ export const CACHE_POLICIES = {
     browserTtlSeconds: 60,
     swrSeconds: 1800,
   },
+  archive: {
+    edgeTtlSeconds: 120,
+    browserTtlSeconds: 60,
+    swrSeconds: 600,
+  },
+  sitemap: {
+    edgeTtlSeconds: 600,
+    browserTtlSeconds: 300,
+    swrSeconds: 3600,
+  },
   notFound: {
     edgeTtlSeconds: 60,
     browserTtlSeconds: 30,
@@ -157,7 +167,7 @@ export async function purgePublicCaches(
   const cache = getDefaultCache();
   if (!cache) return;
 
-  const paths = new Set(["/api/stories", "/api/stories?v=2"]);
+  const paths = new Set(["/api/stories", "/api/stories?v=2", "/archive/", "/sitemap.xml"]);
   for (const slug of slugs) {
     if (!slug) continue;
     const encoded = encodeURIComponent(slug);

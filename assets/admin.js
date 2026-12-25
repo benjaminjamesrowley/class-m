@@ -30,11 +30,21 @@
   const editAuthorId = document.getElementById("edit-author-id");
   const editAuthorBio = document.getElementById("edit-author-bio");
   const editAuthorWebsite = document.getElementById("edit-author-website");
-  const editGenres = document.getElementById("edit-genres");
-  const editRejectedBy = document.getElementById("edit-rejected-by");
+  const editGenresPicker = document.getElementById("edit-genres-picker");
+  const editGenresExtra = document.getElementById("edit-genres-extra");
+  const editRejectedByPills = document.getElementById("edit-rejected-by-pills");
+  const editRejectedByEmpty = document.getElementById("edit-rejected-by-empty");
+  const editRejectedByInput = document.getElementById("edit-rejected-by-input");
+  const editRejectedByAddBtn = document.getElementById("edit-rejected-by-add");
+  const editRejectedBySuggestions = document.getElementById("edit-rejected-by-suggestions");
   const editMarkdown = document.getElementById("edit-markdown");
   const suggestedWrap = document.getElementById("suggested-pubs-wrap");
   const suggestedList = document.getElementById("suggested-pubs-list");
+
+  const paginationWrap = document.getElementById("admin-pagination");
+  const pagePrevBtn = document.getElementById("admin-page-prev");
+  const pageNextBtn = document.getElementById("admin-page-next");
+  const pageInfoEl = document.getElementById("admin-page-info");
 
   const publishBtn = document.getElementById("admin-publish-btn");
   const declineBtn = document.getElementById("admin-decline-btn");
@@ -191,16 +201,33 @@
     declined: "DECLINED (NEWEST FIRST)",
   };
 
+  const PAGE_SIZE = 25;
   let activeView = "queue"; // "queue" | "publications" | "insights"
   let currentStatus = "paid";
   let currentSearch = "";
+  let currentPage = 1;
+  let totalSubmissions = 0;
+  let totalPages = 1;
   let submissions = [];
   let selectedItem = null;
   let searchDebounceTimer = null;
 
+  let editRejectedByList = [];
+  let editExtraGenres = [];
+  let knownPublicationNames = [];
+  let publicationsAutocompleteLoaded = false;
+
   let allPublications = [];
   let currentPubFilter = "active"; // "active" | "retired" | "all"
   let activePubActionItem = null;
+
+  const TAB_BASE_LABELS = {
+    paid: "READY TO REVIEW",
+    pending_payment: "NOT SUBMITTED",
+    published: "PUBLISHED",
+    delisted: "DELISTED",
+    declined: "DECLINED",
+  };
 
   // =========================================================================
   // AUTH & HELPERS
@@ -435,17 +462,239 @@
     syncEditorPanelPlacement();
   }
 
-  function loadSubmissionIntoEditor(item) {
-    selectedItem = item;
-    clearStatus();
-    emptyMsg.hidden = true;
-    editForm.hidden = false;
+  function renderEditGenres(genres) {
+    const clean = Array.from(new Set((genres || []).map((g) => String(g || "").trim()).filter(Boolean)));
+    const selectedSet = new Set(clean);
+    const knownSet = new Set();
 
-    // Highlight active item in list
-    queueList.querySelectorAll(".admin-queue-item").forEach((el) => {
-      el.classList.toggle("is-selected", el.dataset.submissionId === item.id);
+    if (editGenresPicker) {
+      editGenresPicker.querySelectorAll(".genre-option").forEach((label) => {
+        const input = label.querySelector('input[type="checkbox"]');
+        if (!input) return;
+        knownSet.add(input.value);
+        input.checked = selectedSet.has(input.value);
+        label.classList.toggle("is-selected", input.checked);
+      });
+    }
+
+    editExtraGenres = clean.filter((g) => !knownSet.has(g));
+    renderEditExtraGenres();
+  }
+
+  function renderEditExtraGenres() {
+    if (!editGenresExtra) return;
+    editGenresExtra.replaceChildren();
+    if (!editExtraGenres.length) {
+      editGenresExtra.hidden = true;
+      return;
+    }
+    editGenresExtra.hidden = false;
+    editExtraGenres.forEach((genre, idx) => {
+      const pill = document.createElement("span");
+      pill.className = "selected-venue-pill";
+      const label = document.createElement("span");
+      label.textContent = genre;
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.setAttribute("aria-label", `Remove genre ${genre}`);
+      removeBtn.textContent = "×";
+      removeBtn.addEventListener("click", () => {
+        editExtraGenres.splice(idx, 1);
+        renderEditExtraGenres();
+      });
+      pill.appendChild(label);
+      pill.appendChild(removeBtn);
+      editGenresExtra.appendChild(pill);
     });
+  }
 
+  function getSelectedEditGenres() {
+    const picked = editGenresPicker
+      ? Array.from(editGenresPicker.querySelectorAll('input[type="checkbox"]:checked')).map(
+          (cb) => cb.value
+        )
+      : [];
+    return Array.from(new Set([...picked, ...editExtraGenres]));
+  }
+
+  if (editGenresPicker) {
+    editGenresPicker.addEventListener("change", (event) => {
+      const cb = event.target;
+      if (!cb || cb.tagName !== "INPUT") return;
+      const label = cb.closest(".genre-option");
+      if (label) label.classList.toggle("is-selected", cb.checked);
+    });
+  }
+
+  function normalizeVenueNameForEdit(name) {
+    const clean = String(name || "").trim().replace(/\s+/g, " ");
+    if (!clean) return "";
+    const match = clean.match(/^(.+),\s*the$/i);
+    if (match && match[1] && match[1].trim()) {
+      return `The ${match[1].trim()}`;
+    }
+    return clean;
+  }
+
+  function renderEditRejectedByPills() {
+    if (!editRejectedByPills) return;
+    editRejectedByPills.replaceChildren();
+    if (!editRejectedByList.length) {
+      if (editRejectedByEmpty) {
+        editRejectedByEmpty.hidden = false;
+        editRejectedByPills.appendChild(editRejectedByEmpty);
+      }
+      return;
+    }
+
+    editRejectedByList.forEach((venue, index) => {
+      const pill = document.createElement("span");
+      pill.className = "selected-venue-pill";
+      const text = document.createElement("span");
+      text.textContent = venue;
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.setAttribute("aria-label", `Remove ${venue}`);
+      removeBtn.textContent = "×";
+      removeBtn.addEventListener("click", () => {
+        editRejectedByList.splice(index, 1);
+        renderEditRejectedByPills();
+        if (editRejectedByInput && editRejectedByInput.value.trim()) {
+          renderEditRejectedBySuggestions(editRejectedByInput.value);
+        }
+      });
+      pill.appendChild(text);
+      pill.appendChild(removeBtn);
+      editRejectedByPills.appendChild(pill);
+    });
+  }
+
+  function addEditRejectedByVenue(rawName) {
+    const clean = normalizeVenueNameForEdit(rawName);
+    if (!clean) return;
+    const norm = clean.toLowerCase();
+    if (editRejectedByList.some((v) => v.toLowerCase() === norm)) return;
+    const canonical = knownPublicationNames.find((p) => p.toLowerCase() === norm);
+    editRejectedByList.push(canonical || clean);
+    renderEditRejectedByPills();
+  }
+
+  function renderEditRejectedBySuggestions(query) {
+    if (!editRejectedBySuggestions) return;
+    const q = String(query || "").trim().toLowerCase();
+    if (!q || !knownPublicationNames.length) {
+      editRejectedBySuggestions.hidden = true;
+      editRejectedBySuggestions.replaceChildren();
+      return;
+    }
+    const existingSet = new Set(editRejectedByList.map((v) => v.toLowerCase()));
+    const matches = knownPublicationNames
+      .filter((pub) => !existingSet.has(pub.toLowerCase()) && pub.toLowerCase().includes(q))
+      .slice(0, 12);
+
+    editRejectedBySuggestions.replaceChildren();
+    if (!matches.length) {
+      editRejectedBySuggestions.hidden = true;
+      return;
+    }
+    matches.forEach((pub) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "venue-suggestion-btn";
+      btn.textContent = pub;
+      btn.addEventListener("click", () => {
+        addEditRejectedByVenue(pub);
+        if (editRejectedByInput) {
+          editRejectedByInput.value = "";
+          editRejectedByInput.focus();
+        }
+        editRejectedBySuggestions.hidden = true;
+      });
+      editRejectedBySuggestions.appendChild(btn);
+    });
+    editRejectedBySuggestions.hidden = false;
+  }
+
+  function ensurePublicationAutocomplete() {
+    if (publicationsAutocompleteLoaded) return;
+    publicationsAutocompleteLoaded = true;
+    fetch("/api/publications")
+      .then((r) => (r.ok ? r.json() : []))
+      .then((list) => {
+        knownPublicationNames = Array.isArray(list) ? list : [];
+      })
+      .catch(() => {
+        knownPublicationNames = [];
+      });
+  }
+
+  if (editRejectedByInput) {
+    editRejectedByInput.addEventListener("input", () => {
+      ensurePublicationAutocomplete();
+      renderEditRejectedBySuggestions(editRejectedByInput.value);
+    });
+    editRejectedByInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        addEditRejectedByVenue(editRejectedByInput.value);
+        editRejectedByInput.value = "";
+        if (editRejectedBySuggestions) editRejectedBySuggestions.hidden = true;
+      }
+    });
+  }
+
+  if (editRejectedByAddBtn) {
+    editRejectedByAddBtn.addEventListener("click", () => {
+      if (!editRejectedByInput) return;
+      addEditRejectedByVenue(editRejectedByInput.value);
+      editRejectedByInput.value = "";
+      if (editRejectedBySuggestions) editRejectedBySuggestions.hidden = true;
+      editRejectedByInput.focus();
+    });
+  }
+
+  function updateStatusTabCounts(statusCounts) {
+    if (!statusCounts || typeof statusCounts !== "object") return;
+    statusTabs.forEach((tab) => {
+      const key = tab.dataset.statusTab;
+      const base = TAB_BASE_LABELS[key];
+      if (!base) return;
+      const cnt = Number(statusCounts[key]);
+      tab.textContent = Number.isFinite(cnt) ? `${base} (${cnt})` : base;
+    });
+  }
+
+  function renderPaginationControls() {
+    if (!paginationWrap) return;
+    if (totalSubmissions <= PAGE_SIZE && currentPage <= 1) {
+      paginationWrap.hidden = true;
+      return;
+    }
+    paginationWrap.hidden = false;
+    if (pageInfoEl) {
+      pageInfoEl.textContent = `PAGE ${currentPage} / ${totalPages}`;
+    }
+    if (pagePrevBtn) pagePrevBtn.disabled = currentPage <= 1;
+    if (pageNextBtn) pageNextBtn.disabled = currentPage >= totalPages;
+  }
+
+  if (pagePrevBtn) {
+    pagePrevBtn.addEventListener("click", () => {
+      if (currentPage <= 1) return;
+      resetEditor();
+      fetchQueue(currentStatus, { page: currentPage - 1 });
+    });
+  }
+
+  if (pageNextBtn) {
+    pageNextBtn.addEventListener("click", () => {
+      if (currentPage >= totalPages) return;
+      resetEditor();
+      fetchQueue(currentStatus, { page: currentPage + 1 });
+    });
+  }
+
+  function populateEditorFields(item) {
     editId.value = item.id;
     if (editMetaPills) {
       editMetaPills.replaceChildren();
@@ -463,6 +712,13 @@
         paymentPill.textContent = item.promo_code ? `PROMO: ${item.promo_code}` : "PAID $3";
       }
       editMetaPills.appendChild(paymentPill);
+
+      if (item.payment_status_detail === "refunded" || item.payment_status_detail === "disputed") {
+        const alertPill = document.createElement("span");
+        alertPill.className = "admin-queue-age-badge";
+        alertPill.textContent = `STRIPE: ${item.payment_status_detail.toUpperCase()}`;
+        editMetaPills.appendChild(alertPill);
+      }
 
       if (item.status === "pending_payment") {
         const remPill = document.createElement("span");
@@ -525,8 +781,11 @@
     editAuthorId.value = item.author_id || "";
     editAuthorBio.value = item.author_bio || "";
     editAuthorWebsite.value = item.author_website || "";
-    editGenres.value = (item.genres || []).join(", ");
-    editRejectedBy.value = (item.rejectedBy || []).join(", ");
+    renderEditGenres(item.genres || []);
+    editRejectedByList = Array.isArray(item.rejectedBy) ? [...item.rejectedBy] : [];
+    renderEditRejectedByPills();
+    if (editRejectedByInput) editRejectedByInput.value = "";
+    if (editRejectedBySuggestions) editRejectedBySuggestions.hidden = true;
     editMarkdown.value = item.markdown || "";
 
     suggestedList.replaceChildren();
@@ -580,18 +839,68 @@
       delistBtn.hidden = true;
       deleteBtn.textContent = "DELETE...";
     }
-
-    syncEditorPanelPlacement({ scrollIntoView: true });
   }
 
-  async function fetchQueue(status, { fromLogin = false } = {}) {
+  async function loadSubmissionIntoEditor(item) {
+    selectedItem = item;
+    clearStatus();
+    emptyMsg.hidden = true;
+    editForm.hidden = false;
+    ensurePublicationAutocomplete();
+
+    // Highlight active item in list
+    queueList.querySelectorAll(".admin-queue-item").forEach((el) => {
+      el.classList.toggle("is-selected", el.dataset.submissionId === item.id);
+    });
+
+    populateEditorFields(item);
+    syncEditorPanelPlacement({ scrollIntoView: true });
+
+    // List rows omit full markdown/bio to keep D1 queries lightweight; fetch full detail on click
+    if (item.markdown === undefined) {
+      editMarkdown.value = "Loading full story...";
+      editMarkdown.disabled = true;
+      publishBtn.disabled = true;
+      try {
+        const res = await fetch(`/api/admin/submissions/${encodeURIComponent(item.id)}`, {
+          headers: buildAuthHeaders(),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401 || res.status === 403 || res.status === 429) {
+          if (res.status === 401) setStoredToken("");
+          showAuthGate(data.error || "Session expired. Please unlock again.");
+          return;
+        }
+        if (!res.ok || !data.submission) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        if (!selectedItem || selectedItem.id !== item.id) return;
+        selectedItem = data.submission;
+        // Cache full detail onto the list entry so clicking back is instant
+        const idx = submissions.findIndex((s) => s.id === item.id);
+        if (idx >= 0) submissions[idx] = data.submission;
+        populateEditorFields(data.submission);
+      } catch (err) {
+        if (!selectedItem || selectedItem.id !== item.id) return;
+        showStatus(`Could not load full submission: ${err.message}`, "error");
+        editMarkdown.value = "";
+      } finally {
+        editMarkdown.disabled = false;
+        publishBtn.disabled = false;
+      }
+    }
+  }
+
+  async function fetchQueue(status, { fromLogin = false, page = 1 } = {}) {
     currentStatus = status;
+    currentPage = Math.max(1, Number(page) || 1);
     if (queueHeading) {
       queueHeading.textContent = currentSearch
         ? `SEARCH RESULTS`
         : HEADING_LABELS[status] || "INCOMING TRANSMISSIONS";
     }
     if (queueCount) queueCount.textContent = "";
+    if (paginationWrap) paginationWrap.hidden = true;
 
     dockEditorPanelToLayout();
     queueList.replaceChildren();
@@ -601,6 +910,8 @@
     queueList.appendChild(loadingEl);
 
     const params = new URLSearchParams();
+    params.set("page", String(currentPage));
+    params.set("limit", String(PAGE_SIZE));
     if (currentSearch) {
       params.set("q", currentSearch);
     } else {
@@ -630,6 +941,10 @@
       showActiveView();
       if (fromLogin) clearStatus();
       submissions = data.submissions || [];
+      currentPage = Number(data.page) || 1;
+      totalSubmissions = Number(data.total ?? submissions.length) || 0;
+      totalPages = Math.max(1, Number(data.totalPages) || 1);
+      if (data.statusCounts) updateStatusTabCounts(data.statusCounts);
       renderQueue();
       return true;
     } catch (err) {
@@ -648,8 +963,15 @@
     dockEditorPanelToLayout();
     queueList.replaceChildren();
     if (queueCount) {
-      queueCount.textContent = `${submissions.length} ${submissions.length === 1 ? "entry" : "entries"}`;
+      if (totalSubmissions === 0) {
+        queueCount.textContent = "0 entries";
+      } else {
+        const startIdx = (currentPage - 1) * PAGE_SIZE + 1;
+        const endIdx = Math.min(totalSubmissions, startIdx + submissions.length - 1);
+        queueCount.textContent = `${startIdx}–${endIdx} of ${totalSubmissions}`;
+      }
     }
+    renderPaginationControls();
 
     if (!submissions.length) {
       const emptyEl = document.createElement("p");
@@ -835,8 +1157,8 @@
       authorId: editAuthorId.value.trim(),
       authorBio: editAuthorBio.value.trim(),
       authorWebsite: editAuthorWebsite.value.trim(),
-      genres: editGenres.value.split(",").map((s) => s.trim()).filter(Boolean),
-      rejectedBy: editRejectedBy.value.split(",").map((s) => s.trim()).filter(Boolean),
+      genres: getSelectedEditGenres(),
+      rejectedBy: [...editRejectedByList],
       approveSuggestedPublications,
       markdown: editMarkdown.value.trim(),
     };
@@ -870,7 +1192,7 @@
         .join(" ");
       showStatus(summary, "success");
       resetEditor();
-      fetchQueue(currentStatus);
+      fetchQueue(currentStatus, { page: currentPage });
     } catch (err) {
       showStatus(err.message, "error");
     } finally {

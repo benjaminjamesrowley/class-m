@@ -8,6 +8,7 @@ import {
 import { sendSubmissionConfirmationEmail } from "../lib/email.js";
 import { syncFacetsForSubmission } from "../lib/facets.js";
 import { escapeHtml } from "../lib/markdown.js";
+import { normalizePublicationList } from "../lib/publications.js";
 import {
   computeSubmissionFingerprint,
   normalizeClientDraftId,
@@ -202,12 +203,8 @@ export async function handleCreateCheckout(request, env, { fetchImpl = fetch, no
   const genres = Array.isArray(body.genres)
     ? body.genres.map((g) => String(g).trim()).filter(Boolean)
     : [];
-  const rejectedBy = Array.isArray(body.rejectedBy)
-    ? body.rejectedBy.map((r) => String(r).trim()).filter(Boolean)
-    : [];
-  const suggestedPublications = Array.isArray(body.suggestedPublications)
-    ? body.suggestedPublications.map((s) => String(s).trim()).filter(Boolean)
-    : [];
+  const rejectedBy = normalizePublicationList(body.rejectedBy);
+  const suggestedPublications = normalizePublicationList(body.suggestedPublications);
   const markdown = String(body.markdown || "").trim();
   const referralSource = String(body.referralSource || "").trim().slice(0, 100);
   const referralDetail = String(body.referralDetail || "").trim().slice(0, 140);

@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% if pageTitle %}{{ pageTitle }} — {{ site.name }}{% else %}{{ site.name }} — {{ site.tagline }}{% endif %}</title>
     <meta name="description" content="{{ pageDescription or site.description }}">
+    <link rel="canonical" href="{{ site.url }}{{ page.url }}">
 
     <!-- OpenGraph / Social Cards -->
     <meta property="og:type" content="{{ ogType or 'website' }}">

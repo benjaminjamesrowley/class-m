@@ -12,7 +12,9 @@ import { verifyDraftSafeToDelete } from "../lib/payments.js";
 import {
   addPublication,
   consolidatePublications,
+  ensureTrailingTheNormalized,
   listPublicationsWithUsage,
+  normalizePublicationList,
   removePublication,
   renamePublication,
   updatePublicationNote,
@@ -129,6 +131,23 @@ function buildTimeSeries(rows, fromDateStr, toDateStr) {
   };
 }
 
+const ADMIN_LIST_COLUMNS = `
+  id, status, title, slug, author_id, author_name, email,
+  genres_json, rejected_by_json, suggested_publications_json,
+  word_count, referral_source, referral_detail, promo_code,
+  payment_status_detail, status_reason, created_at, updated_at,
+  published_at, reminder_sent_at
+`;
+
+function hydrateSubmissionRow(row) {
+  return {
+    ...row,
+    genres: JSON.parse(row.genres_json || "[]"),
+    rejectedBy: JSON.parse(row.rejected_by_json || "[]"),
+    suggestedPublications: JSON.parse(row.suggested_publications_json || "[]"),
+  };
+}
+
 export async function handleAdminSubmissions(request, env) {
   const auth = await authorizeAdminRequest(request, env);
   if (!auth.authorized) {
@@ -139,56 +158,109 @@ export async function handleAdminSubmissions(request, env) {
     return jsonResponse({ error: "D1 database binding (DB) is not configured." }, 503);
   }
 
+  await ensureTrailingTheNormalized(env);
+
   const url = new URL(request.url);
   const searchQuery = String(url.searchParams.get("q") || "").trim();
   const status = url.searchParams.get("status") || "paid";
   const allowed = new Set(["paid", "pending_payment", "published", "declined", "delisted", "all"]);
   const safeStatus = allowed.has(status) ? status : "paid";
 
-  let stmt;
+  const rawPage = Number.parseInt(url.searchParams.get("page") || "1", 10);
+  const rawLimit = Number.parseInt(url.searchParams.get("limit") || "25", 10);
+  const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, rawLimit)) : 25;
+  const requestedPage = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
+
+  let whereSql = "";
+  let whereBinds = [];
+  let orderSql = "ORDER BY created_at DESC";
+
   if (searchQuery) {
     const like = `%${searchQuery.toLowerCase()}%`;
-    stmt = env.DB.prepare(
-      `SELECT * FROM submissions
-       WHERE LOWER(title) LIKE ?
-          OR LOWER(author_name) LIKE ?
-          OR LOWER(email) LIKE ?
-          OR LOWER(slug) LIKE ?
-          OR LOWER(id) LIKE ?
-          OR LOWER(COALESCE(promo_code, '')) LIKE ?
-          OR LOWER(COALESCE(rejected_by_json, '')) LIKE ?
-          OR LOWER(COALESCE(suggested_publications_json, '')) LIKE ?
-       ORDER BY created_at DESC
-       LIMIT 250`
-    ).bind(like, like, like, like, like, like, like, like);
-  } else if (safeStatus === "all") {
-    stmt = env.DB.prepare("SELECT * FROM submissions ORDER BY created_at DESC LIMIT 250");
+    whereSql = `WHERE LOWER(title) LIKE ?
+       OR LOWER(author_name) LIKE ?
+       OR LOWER(email) LIKE ?
+       OR LOWER(slug) LIKE ?
+       OR LOWER(id) LIKE ?
+       OR LOWER(COALESCE(promo_code, '')) LIKE ?
+       OR LOWER(COALESCE(rejected_by_json, '')) LIKE ?
+       OR LOWER(COALESCE(suggested_publications_json, '')) LIKE ?`;
+    whereBinds = [like, like, like, like, like, like, like, like];
   } else if (safeStatus === "paid") {
-    // Ready to Review: oldest first (FIFO editorial queue)
-    stmt = env.DB.prepare(
-      "SELECT * FROM submissions WHERE status = 'paid' ORDER BY created_at ASC LIMIT 250"
-    );
-  } else {
-    // All other tabs: newest first
-    stmt = env.DB.prepare(
-      "SELECT * FROM submissions WHERE status = ? ORDER BY created_at DESC LIMIT 250"
-    ).bind(safeStatus);
+    whereSql = "WHERE status = 'paid'";
+    orderSql = "ORDER BY created_at ASC"; // FIFO editorial queue
+  } else if (safeStatus !== "all") {
+    whereSql = "WHERE status = ?";
+    whereBinds = [safeStatus];
   }
 
-  const { results } = await stmt.all();
+  const countStmt = whereBinds.length
+    ? env.DB.prepare(`SELECT COUNT(*) AS cnt FROM submissions ${whereSql}`).bind(...whereBinds)
+    : env.DB.prepare(`SELECT COUNT(*) AS cnt FROM submissions ${whereSql}`);
 
-  const items = (results || []).map((row) => ({
-    ...row,
-    genres: JSON.parse(row.genres_json || "[]"),
-    rejectedBy: JSON.parse(row.rejected_by_json || "[]"),
-    suggestedPublications: JSON.parse(row.suggested_publications_json || "[]"),
-  }));
+  const [countRow, countsRes] = await Promise.all([
+    countStmt.first(),
+    env.DB.prepare("SELECT status, COUNT(*) AS cnt FROM submissions GROUP BY status").all(),
+  ]);
+
+  const total = Number(countRow && countRow.cnt) || 0;
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const page = Math.min(requestedPage, totalPages);
+  const offset = (page - 1) * limit;
+
+  const listSql = `SELECT ${ADMIN_LIST_COLUMNS} FROM submissions ${whereSql} ${orderSql} LIMIT ? OFFSET ?`;
+  const listStmt = env.DB.prepare(listSql).bind(...whereBinds, limit, offset);
+  const { results } = await listStmt.all();
+
+  const statusCounts = {
+    paid: 0,
+    pending_payment: 0,
+    published: 0,
+    delisted: 0,
+    declined: 0,
+  };
+  for (const row of countsRes.results || []) {
+    if (row && row.status && Object.prototype.hasOwnProperty.call(statusCounts, row.status)) {
+      statusCounts[row.status] = Number(row.cnt) || 0;
+    }
+  }
+
+  const items = (results || []).map(hydrateSubmissionRow);
 
   return jsonResponse({
     submissions: items,
     query: searchQuery,
     status: searchQuery ? "search" : safeStatus,
+    page,
+    limit,
+    total,
+    totalPages,
+    statusCounts,
   });
+}
+
+export async function handleAdminSubmissionById(request, env, rawId) {
+  const auth = await authorizeAdminRequest(request, env);
+  if (!auth.authorized) {
+    return buildAdminUnauthorizedResponse(auth);
+  }
+
+  if (!env.DB) {
+    return jsonResponse({ error: "D1 database binding (DB) is not configured." }, 503);
+  }
+
+  const id = decodeURIComponent(String(rawId || "")).trim();
+  if (!id) return jsonResponse({ error: "Submission id is required." }, 400);
+
+  const row = await env.DB.prepare("SELECT * FROM submissions WHERE id = ? LIMIT 1")
+    .bind(id)
+    .first();
+
+  if (!row) {
+    return jsonResponse({ error: "Submission not found." }, 404);
+  }
+
+  return jsonResponse({ submission: hydrateSubmissionRow(row) });
 }
 
 export async function handleAdminInsights(request, env) {
@@ -352,13 +424,13 @@ export async function handleAdminPublish(request, env, ctx) {
   const authorName = String(body.authorName ?? existing.author_name).trim();
   const authorBio = String(body.authorBio ?? existing.author_bio ?? "").trim();
   const authorWebsite = String(body.authorWebsite ?? existing.author_website ?? "").trim();
-  const genres = Array.isArray(body.genres) ? body.genres : JSON.parse(existing.genres_json || "[]");
-  const rejectedBy = Array.isArray(body.rejectedBy)
-    ? body.rejectedBy
-    : JSON.parse(existing.rejected_by_json || "[]");
-  const approveSuggested = Array.isArray(body.approveSuggestedPublications)
-    ? Array.from(new Set(body.approveSuggestedPublications.map((s) => String(s).trim()).filter(Boolean)))
-    : [];
+  const genres = Array.isArray(body.genres)
+    ? Array.from(new Set(body.genres.map((g) => String(g).trim()).filter(Boolean)))
+    : JSON.parse(existing.genres_json || "[]");
+  const rejectedBy = normalizePublicationList(
+    Array.isArray(body.rejectedBy) ? body.rejectedBy : JSON.parse(existing.rejected_by_json || "[]")
+  );
+  const approveSuggested = normalizePublicationList(body.approveSuggestedPublications);
   const markdown = String(body.markdown ?? existing.markdown).trim();
   const wordCount = countWords(markdown);
 

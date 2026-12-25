@@ -67,6 +67,11 @@ eleventyExcludeFromCollections: true
         <div id="admin-queue-list" class="admin-queue-list">
           <p class="form-hint">Loading submissions...</p>
         </div>
+        <div id="admin-pagination" class="admin-pagination" hidden>
+          <button type="button" id="admin-page-prev" class="hud-btn hud-btn--tiny">← PREV</button>
+          <span id="admin-page-info" class="form-hint"></span>
+          <button type="button" id="admin-page-next" class="hud-btn hud-btn--tiny">NEXT →</button>
+        </div>
       </section>
 
       <section class="subpage-card" id="admin-editor-panel">
@@ -118,14 +123,36 @@ eleventyExcludeFromCollections: true
             </div>
           </div>
 
-          <div class="form-grid">
-            <div class="form-field">
-              <label for="edit-genres" class="form-label">Genres (comma-separated)</label>
-              <input id="edit-genres" class="retro-input" type="text">
+          <div class="form-field">
+            <div class="form-label">Genres</div>
+            <div class="genre-picker" id="edit-genres-picker">
+              {% for genre in genreCatalog %}
+                <label class="genre-option">
+                  <input type="checkbox" value="{{ genre }}">
+                  <span>{{ genre }}</span>
+                </label>
+              {% endfor %}
             </div>
-            <div class="form-field">
-              <label for="edit-rejected-by" class="form-label">Rejected By (comma-separated)</label>
-              <input id="edit-rejected-by" class="retro-input" type="text">
+            <div id="edit-genres-extra" class="selected-venues" hidden style="margin-top: 6px;"></div>
+          </div>
+
+          <div class="form-field">
+            <div class="form-label">Rejected By (tags — commas inside names are preserved)</div>
+            <div class="venue-box">
+              <div id="edit-rejected-by-pills" class="selected-venues" aria-live="polite">
+                <span class="form-hint" id="edit-rejected-by-empty">No publications added.</span>
+              </div>
+              <div class="custom-venue-row">
+                <input
+                  id="edit-rejected-by-input"
+                  type="text"
+                  class="retro-input retro-input--sm"
+                  placeholder="Search or type a publication name and press Enter..."
+                  autocomplete="off"
+                >
+                <button type="button" id="edit-rejected-by-add" class="hud-btn hud-btn--small">+ ADD</button>
+              </div>
+              <div id="edit-rejected-by-suggestions" class="venue-suggestions" hidden></div>
             </div>
           </div>
 
