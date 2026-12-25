@@ -6,9 +6,13 @@ import {
   putCachedResponse,
   withPublicCacheHeaders,
 } from "../lib/cache.js";
-import { lookupConstellationStats } from "../lib/facets.js";
+import { ensureFacetsBackfilled, lookupConstellationStats } from "../lib/facets.js";
 import { escapeHtml, sanitizeHttpUrl } from "../lib/markdown.js";
-import { getActivePublicationNames, getPublicationNotesMap } from "../lib/publications.js";
+import {
+  ensureTrailingTheNormalized,
+  getActivePublicationNames,
+  getPublicationNotesMap,
+} from "../lib/publications.js";
 import {
   jsonResponse,
   normalizeDbIso,
@@ -166,6 +170,11 @@ function applyShellRewriter(assetResponse, options) {
         el.setAttribute("content", description);
       },
     })
+    .on('link[rel="canonical"]', {
+      element(el) {
+        if (canonicalUrl) el.setAttribute("href", canonicalUrl);
+      },
+    })
     .on('meta[property="og:type"]', {
       element(el) {
         el.setAttribute("content", ogType);
@@ -206,7 +215,32 @@ function applyShellRewriter(assetResponse, options) {
     });
 
   if (initialStory && fragments) {
+    const ldJson = JSON.stringify({
+      "@context": "https://schema.org",
+      "@type": "ShortStory",
+      headline: initialStory.title,
+      name: initialStory.title,
+      url: canonicalUrl || undefined,
+      datePublished: initialStory.dateIso || undefined,
+      wordCount: initialStory.wordCount || undefined,
+      genre: initialStory.genres || undefined,
+      author: {
+        "@type": "Person",
+        name: initialStory.authorName,
+      },
+      publisher: {
+        "@type": "Organization",
+        name: siteName,
+        url: siteConfig.url || "https://class-m-lit.com",
+      },
+    }).replace(/<\//g, "<\\/");
+
     rewriter = rewriter
+      .on("head", {
+        element(el) {
+          el.append(`<script type="application/ld+json">${ldJson}</script>`, { html: true });
+        },
+      })
       .on("#story-overlay", {
         element(el) {
           el.removeAttribute("hidden");
@@ -341,6 +375,8 @@ export async function handleGetStories(request, env, ctx) {
 
   const cached = await getCachedResponse(url.origin, cachePath);
   if (cached) return withPublicCacheHeaders(cached, CACHE_POLICIES.catalog);
+
+  await ensureTrailingTheNormalized(env);
 
   const [storiesRes, publicationNotes] = await Promise.all([
     env.DB.prepare(
@@ -737,5 +773,333 @@ export async function handleConstellationPage(request, env, ctx, type, rawParam)
   });
 
   putCachedResponse(url.origin, canonicalPath, response, ctx, CACHE_POLICIES.constellation);
+  return response;
+}
+
+// =========================================================================
+// SEO: GET /robots.txt
+// =========================================================================
+export function handleRobotsTxt(request, env) {
+  const url = new URL(request.url);
+  const siteUrl = String((env && env.SITE_URL) || siteConfig.url || url.origin).replace(/\/+$/, "");
+  const body = `User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /api/\n\nSitemap: ${siteUrl}/sitemap.xml\n`;
+  return new Response(body, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": "public, max-age=3600, s-maxage=3600",
+    },
+  });
+}
+
+// =========================================================================
+// SEO: GET /sitemap.xml — Dynamic XML sitemap (edge-cached, indexed queries)
+// =========================================================================
+function escapeXml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+function formatSitemapLastmod(ts) {
+  const iso = normalizeDbIso(ts);
+  return iso ? iso.slice(0, 10) : "";
+}
+
+export async function handleSitemapXml(request, env, ctx) {
+  const url = new URL(request.url);
+  const cachePath = "/sitemap.xml";
+
+  const cached = await getCachedResponse(url.origin, cachePath);
+  if (cached) return withPublicCacheHeaders(cached, CACHE_POLICIES.sitemap);
+
+  const siteUrl = String((env && env.SITE_URL) || siteConfig.url || url.origin).replace(/\/+$/, "");
+  const entries = [
+    { loc: `${siteUrl}/`, changefreq: "daily", priority: "1.0" },
+    { loc: `${siteUrl}/archive/`, changefreq: "daily", priority: "0.9" },
+    { loc: `${siteUrl}/submit/`, changefreq: "monthly", priority: "0.7" },
+  ];
+
+  if (env && env.DB) {
+    await ensureTrailingTheNormalized(env);
+    const facetsReady = await ensureFacetsBackfilled(env);
+
+    const [storiesRes, authorsRes, genresRes, venuesRes] = await Promise.all([
+      env.DB.prepare(
+        `SELECT slug, COALESCE(updated_at, published_at, created_at) AS lastmod
+         FROM submissions
+         WHERE status = 'published'
+         ORDER BY COALESCE(published_at, created_at) DESC
+         LIMIT 45000`
+      ).all(),
+      env.DB.prepare(
+        `SELECT DISTINCT author_id FROM submissions
+         WHERE status = 'published' AND TRIM(COALESCE(author_id, '')) != ''
+         LIMIT 5000`
+      ).all(),
+      facetsReady
+        ? env.DB.prepare(
+            `SELECT DISTINCT sg.genre_slug
+             FROM submission_genres sg
+             INNER JOIN submissions s ON s.id = sg.submission_id
+             WHERE s.status = 'published'`
+          ).all()
+        : Promise.resolve({ results: [] }),
+      facetsReady
+        ? env.DB.prepare(
+            `SELECT DISTINCT sp.pub_slug
+             FROM submission_publications sp
+             INNER JOIN submissions s ON s.id = sp.submission_id
+             WHERE s.status = 'published'
+             LIMIT 2000`
+          ).all()
+        : Promise.resolve({ results: [] }),
+    ]);
+
+    for (const row of storiesRes.results || []) {
+      if (!row.slug) continue;
+      entries.push({
+        loc: `${siteUrl}/story/${encodeURIComponent(row.slug)}/`,
+        lastmod: formatSitemapLastmod(row.lastmod),
+        changefreq: "monthly",
+        priority: "0.8",
+      });
+    }
+
+    for (const row of genresRes.results || []) {
+      if (!row.genre_slug) continue;
+      entries.push({
+        loc: `${siteUrl}/constellation/genre/${encodeURIComponent(row.genre_slug)}/`,
+        changefreq: "weekly",
+        priority: "0.6",
+      });
+    }
+
+    for (const row of venuesRes.results || []) {
+      if (!row.pub_slug) continue;
+      entries.push({
+        loc: `${siteUrl}/constellation/rejected-by/${encodeURIComponent(row.pub_slug)}/`,
+        changefreq: "weekly",
+        priority: "0.6",
+      });
+    }
+
+    for (const row of authorsRes.results || []) {
+      if (!row.author_id) continue;
+      entries.push({
+        loc: `${siteUrl}/constellation/author/${encodeURIComponent(row.author_id)}/`,
+        changefreq: "weekly",
+        priority: "0.6",
+      });
+    }
+  }
+
+  const urlsXml = entries
+    .map((item) => {
+      const parts = [`<loc>${escapeXml(item.loc)}</loc>`];
+      if (item.lastmod) parts.push(`<lastmod>${escapeXml(item.lastmod)}</lastmod>`);
+      if (item.changefreq) parts.push(`<changefreq>${escapeXml(item.changefreq)}</changefreq>`);
+      if (item.priority) parts.push(`<priority>${escapeXml(item.priority)}</priority>`);
+      return `  <url>${parts.join("")}</url>`;
+    })
+    .join("\n");
+
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlsXml}\n</urlset>\n`;
+
+  const response = new Response(xml, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/xml; charset=utf-8",
+      "Cache-Control": buildCacheControlHeader(CACHE_POLICIES.sitemap),
+    },
+  });
+
+  putCachedResponse(url.origin, cachePath, response, ctx, CACHE_POLICIES.sitemap);
+  return response;
+}
+
+// =========================================================================
+// SEO & DISCOVERABILITY: GET /archive/ (Paginated, crawlable HTML index)
+// =========================================================================
+const ARCHIVE_PAGE_SIZE = 50;
+
+export async function handleArchivePage(request, env, ctx) {
+  const url = new URL(request.url);
+  if (url.pathname === "/archive") {
+    return Response.redirect(`${url.origin}/archive/${url.search}`, 301);
+  }
+
+  const rawPage = Number.parseInt(url.searchParams.get("page") || "1", 10);
+  const requestedPage = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
+  const cachePath = requestedPage === 1 ? "/archive/" : `/archive/?page=${requestedPage}`;
+
+  const cached = await getCachedResponse(url.origin, cachePath);
+  if (cached) return withPublicCacheHeaders(cached, CACHE_POLICIES.archive);
+
+  const siteName = siteConfig.name || "CLASS-M";
+  const siteUrl = String((env && env.SITE_URL) || siteConfig.url || url.origin).replace(/\/+$/, "");
+
+  let total = 0;
+  let stories = [];
+
+  if (env && env.DB) {
+    await ensureTrailingTheNormalized(env);
+    const countRow = await env.DB.prepare(
+      "SELECT COUNT(*) AS cnt FROM submissions WHERE status = 'published'"
+    ).first();
+    total = Number(countRow && countRow.cnt) || 0;
+
+    const totalPages = Math.max(1, Math.ceil(total / ARCHIVE_PAGE_SIZE));
+    const page = Math.min(requestedPage, totalPages);
+    const offset = (page - 1) * ARCHIVE_PAGE_SIZE;
+
+    const { results } = await env.DB.prepare(
+      `SELECT s.slug, s.title, s.author_id,
+              COALESCE(NULLIF(a.name, ''), s.author_name) AS author_name,
+              s.genres_json, s.rejected_by_json, s.word_count,
+              COALESCE(s.published_at, s.created_at) AS display_date
+       FROM submissions s
+       LEFT JOIN authors a ON a.id = s.author_id
+       WHERE s.status = 'published'
+       ORDER BY COALESCE(s.published_at, s.created_at) DESC
+       LIMIT ? OFFSET ?`
+    )
+      .bind(ARCHIVE_PAGE_SIZE, offset)
+      .all();
+
+    stories = (results || []).map(storyRowToSummary);
+  }
+
+  const totalPages = Math.max(1, Math.ceil(total / ARCHIVE_PAGE_SIZE));
+  const page = Math.min(requestedPage, totalPages);
+  const canonicalUrl = page === 1 ? `${siteUrl}/archive/` : `${siteUrl}/archive/?page=${page}`;
+  const prevUrl =
+    page > 1 ? (page === 2 ? `${siteUrl}/archive/` : `${siteUrl}/archive/?page=${page - 1}`) : "";
+  const nextUrl = page < totalPages ? `${siteUrl}/archive/?page=${page + 1}` : "";
+
+  const pageTitle = page === 1 ? `Latest Stories Archive — ${siteName}` : `Stories Archive (Page ${page}) — ${siteName}`;
+  const pageDesc = `Browse all ${total.toLocaleString()} rejected stories published on ${siteName}, newest first.`;
+
+  const cardsHtml = stories.length
+    ? stories
+        .map((story) => {
+          const genreLinks = (story.genres || [])
+            .map((genre, idx) => {
+              const gSlug = story.genreSlugs[idx] || slugify(genre);
+              return `<a href="/constellation/genre/${encodeURIComponent(gSlug)}/" class="tag-chip tag-chip--genre">${escapeHtml(genre)}</a>`;
+            })
+            .join("");
+
+          const venueLinks = (story.rejectedBy || [])
+            .map((venue, idx) => {
+              const vSlug = story.rejectedBySlugs[idx] || slugify(venue);
+              return `<a href="/constellation/rejected-by/${encodeURIComponent(vSlug)}/" class="tag-chip tag-chip--venue">${escapeHtml(venue)}</a>`;
+            })
+            .join("");
+
+          const authorHref = `/constellation/author/${encodeURIComponent(story.authorId)}/`;
+          const datePart = story.dateFormatted
+            ? `<span>·</span><time datetime="${escapeHtml(story.dateIso)}">${escapeHtml(story.dateFormatted)}</time>`
+            : "";
+
+          return `
+            <article class="archive-card">
+              <h2 class="archive-card-title">
+                <a href="${escapeHtml(story.url)}">${escapeHtml(story.title)}</a>
+              </h2>
+              <div class="archive-card-meta">
+                <a href="${escapeHtml(authorHref)}" class="meta-author-link">${escapeHtml(story.authorName)}</a>
+                ${datePart}
+                <span>·</span>
+                <span>${story.wordCount} words (${story.readMinutes} min)</span>
+              </div>
+              ${genreLinks ? `<div class="archive-card-tags">${genreLinks}</div>` : ""}
+              ${venueLinks ? `<div class="archive-card-rejections"><span class="rejections-label">REJECTED BY:</span>${venueLinks}</div>` : ""}
+            </article>`;
+        })
+        .join("\n")
+    : `<p class="form-hint">No stories have been published yet.</p>`;
+
+  const paginationHtml =
+    totalPages > 1
+      ? `<nav class="archive-pagination" aria-label="Archive pagination">
+          ${prevUrl ? `<a href="${escapeHtml(prevUrl)}" class="hud-btn">← NEWER STORIES</a>` : `<span class="hud-btn is-disabled" aria-disabled="true">← NEWER STORIES</span>`}
+          <span class="form-hint">PAGE ${page} OF ${totalPages}</span>
+          ${nextUrl ? `<a href="${escapeHtml(nextUrl)}" class="hud-btn">OLDER STORIES →</a>` : `<span class="hud-btn is-disabled" aria-disabled="true">OLDER STORIES →</span>`}
+        </nav>`
+      : "";
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>${escapeHtml(pageTitle)}</title>
+    <meta name="description" content="${escapeHtml(pageDesc)}">
+    <link rel="canonical" href="${escapeHtml(canonicalUrl)}">
+    ${prevUrl ? `<link rel="prev" href="${escapeHtml(prevUrl)}">` : ""}
+    ${nextUrl ? `<link rel="next" href="${escapeHtml(nextUrl)}">` : ""}
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="${escapeHtml(siteName)}">
+    <meta property="og:title" content="${escapeHtml(pageTitle)}">
+    <meta property="og:description" content="${escapeHtml(pageDesc)}">
+    <meta property="og:url" content="${escapeHtml(canonicalUrl)}">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="${escapeHtml(pageTitle)}">
+    <meta name="twitter:description" content="${escapeHtml(pageDesc)}">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&family=Space+Mono:ital,wght@0,400;0,700;1,400&display=swap"
+      rel="stylesheet"
+    >
+    <style>
+      html, body { background-color: #050608; color: #e8e6df; margin: 0; padding: 0; }
+    </style>
+    <link rel="stylesheet" href="/css/styles.css">
+  </head>
+  <body>
+    <div class="subpage-shell" style="max-width: 960px;">
+      <header class="subpage-header">
+        <a href="/" class="brand-logo">
+          <span class="brand-glyph" aria-hidden="true">✦</span>
+          <span class="brand-name">${escapeHtml(siteName)}</span>
+        </a>
+        <nav class="hud-nav" aria-label="Primary navigation">
+          <a href="/" class="hud-btn">← STARFIELD</a>
+          <a href="/archive/" class="hud-btn is-active">ARCHIVE</a>
+          <a href="/submit/" class="hud-btn hud-btn--accent">SUBMIT</a>
+        </nav>
+      </header>
+
+      <main class="subpage-card">
+        <p class="eyebrow">CHRONOLOGICAL INDEX // ${total.toLocaleString()} PUBLISHED ${total === 1 ? "STORY" : "STORIES"}</p>
+        <h1>Latest Stories in the Archive</h1>
+        <p class="form-hint" style="margin-bottom: 22px;">
+          Every published story on ${escapeHtml(siteName)}, newest first. Click any story to read it inside the 3D starfield, or follow a genre, journal, or author link to view its constellation.
+        </p>
+
+        <section class="archive-list" aria-label="Published stories">
+          ${cardsHtml}
+        </section>
+
+        ${paginationHtml}
+      </main>
+    </div>
+  </body>
+</html>`;
+
+  const response = new Response(html, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": buildCacheControlHeader(CACHE_POLICIES.archive),
+    },
+  });
+
+  putCachedResponse(url.origin, cachePath, response, ctx, CACHE_POLICIES.archive);
   return response;
 }

@@ -10,11 +10,14 @@ import { jsonResponse } from "./lib/utils.js";
 import { handleCreateCheckout, handleResumeCheckout } from "./routes/create-checkout.js";
 import { handleStripeWebhook } from "./routes/stripe-webhook.js";
 import {
+  handleArchivePage,
   handleConstellationPage,
   handleGetPublications,
   handleGetStories,
   handleGetStoriesBatch,
   handleGetStoryBySlug,
+  handleRobotsTxt,
+  handleSitemapXml,
   handleStoryPage,
 } from "./routes/public.js";
 import {
@@ -28,6 +31,7 @@ import {
   handleAdminPublish,
   handleAdminRemovePublication,
   handleAdminRenamePublication,
+  handleAdminSubmissionById,
   handleAdminSubmissions,
   handleAdminUpdatePublicationNote,
 } from "./routes/admin.js";
@@ -266,11 +270,17 @@ export default {
       // Admin APIs (always returned with no-store, noindex, and security headers)
       if (pathname.startsWith("/api/admin/")) {
         let adminRes;
+        const adminSubMatch = pathname.match(/^\/api\/admin\/submissions\/([^/]+)\/?$/);
         if (pathname === "/api/admin/submissions") {
           adminRes =
             method !== "GET"
               ? jsonResponse({ error: "Method not allowed." }, 405)
               : await handleAdminSubmissions(request, env);
+        } else if (adminSubMatch) {
+          adminRes =
+            method !== "GET"
+              ? jsonResponse({ error: "Method not allowed." }, 405)
+              : await handleAdminSubmissionById(request, env, adminSubMatch[1]);
         } else if (pathname === "/api/admin/insights") {
           adminRes =
             method !== "GET"
@@ -349,8 +359,20 @@ export default {
         return withAdminSecurityHeaders(new Response("Not found", { status: 404 }));
       }
 
-      // Dynamic Story & Constellation HTML pages (SEO + OpenGraph + instant SSR)
+      // Dynamic SEO & Archive routes (sitemap.xml, robots.txt, crawlable /archive/)
       if (method === "GET" || method === "HEAD") {
+        if (pathname === "/robots.txt") {
+          return handleRobotsTxt(request, env);
+        }
+
+        if (pathname === "/sitemap.xml") {
+          return await handleSitemapXml(request, env, ctx);
+        }
+
+        if (pathname === "/archive" || pathname === "/archive/") {
+          return await handleArchivePage(request, env, ctx);
+        }
+
         const storyPageMatch = pathname.match(/^\/story\/([^/]+)\/?$/);
         if (storyPageMatch) {
           return await handleStoryPage(request, env, ctx, storyPageMatch[1]);

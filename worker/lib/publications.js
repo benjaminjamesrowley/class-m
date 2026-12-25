@@ -2,8 +2,152 @@ import seedPublications from "../../src/_data/publications.json" with { type: "j
 import { ensureFacetsBackfilled } from "./facets.js";
 import { parseJsonArray, slugify } from "./utils.js";
 
+const TRAILING_THE_META_KEY = "publications_the_normalized_v1";
+const normalizedTheDbs = new WeakSet();
+
 function normalizeKey(name) {
   return String(name || "").trim().toLowerCase();
+}
+
+/**
+ * Converts trailing-article titles like "New Yorker, The" -> "The New Yorker".
+ */
+export function normalizeTrailingThePublication(rawName) {
+  const clean = String(rawName || "").trim().replace(/\s+/g, " ");
+  if (!clean) return "";
+  const match = clean.match(/^(.+),\s*the$/i);
+  if (match && match[1] && match[1].trim()) {
+    return `The ${match[1].trim()}`;
+  }
+  return clean;
+}
+
+export function normalizePublicationList(items) {
+  const seen = new Set();
+  const out = [];
+  for (const raw of Array.isArray(items) ? items : []) {
+    const clean = normalizeTrailingThePublication(raw);
+    const key = normalizeKey(clean);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out;
+}
+
+/**
+ * One-time idempotent D1 migration converting existing "Lorem Ipsum, The" entries
+ * in `publications`, `submissions`, and `submission_publications` to "The Lorem Ipsum".
+ */
+export async function ensureTrailingTheNormalized(env) {
+  if (!env || !env.DB) return false;
+  if (normalizedTheDbs.has(env.DB)) return true;
+
+  try {
+    const flag = await env.DB.prepare("SELECT value FROM site_meta WHERE key = ?")
+      .bind(TRAILING_THE_META_KEY)
+      .first();
+    if (flag && flag.value === "1") {
+      normalizedTheDbs.add(env.DB);
+      return true;
+    }
+
+    // 1. Normalize `publications` table rows ending in ", The"
+    const { results: pubRows } = await env.DB.prepare(
+      "SELECT name, active, COALESCE(note, '') AS note FROM publications WHERE LOWER(name) LIKE '%, the'"
+    ).all();
+
+    const pubStmts = [];
+    for (const row of pubRows || []) {
+      const oldName = String(row.name || "").trim();
+      const newName = normalizeTrailingThePublication(oldName);
+      if (!newName || newName === oldName) continue;
+      pubStmts.push(env.DB.prepare("DELETE FROM publications WHERE name = ?").bind(oldName));
+      pubStmts.push(
+        env.DB.prepare(
+          `INSERT INTO publications (name, active, note, updated_at)
+           VALUES (?, ?, ?, datetime('now'))
+           ON CONFLICT(name) DO UPDATE SET
+             active = MAX(publications.active, excluded.active),
+             note = CASE WHEN publications.note != '' THEN publications.note ELSE excluded.note END,
+             updated_at = datetime('now')`
+        ).bind(newName, Number(row.active) ? 1 : 0, String(row.note || ""))
+      );
+    }
+    for (let i = 0; i < pubStmts.length; i += 50) {
+      await env.DB.batch(pubStmts.slice(i, i + 50));
+    }
+
+    // 2. Normalize `submissions.rejected_by_json` and `suggested_publications_json`
+    const { results: subRows } = await env.DB.prepare(
+      `SELECT id, rejected_by_json, suggested_publications_json
+       FROM submissions
+       WHERE LOWER(rejected_by_json) LIKE '%, the%'
+          OR LOWER(COALESCE(suggested_publications_json, '')) LIKE '%, the%'`
+    ).all();
+
+    const subStmts = [];
+    for (const row of subRows || []) {
+      const origRej = parseJsonArray(row.rejected_by_json);
+      const normRej = normalizePublicationList(origRej);
+      const origSug = parseJsonArray(row.suggested_publications_json);
+      const normSug = normalizePublicationList(origSug);
+
+      const rejChanged = JSON.stringify(origRej) !== JSON.stringify(normRej);
+      const sugChanged = JSON.stringify(origSug) !== JSON.stringify(normSug);
+      if (!rejChanged && !sugChanged) continue;
+
+      subStmts.push(
+        env.DB.prepare(
+          `UPDATE submissions
+           SET rejected_by_json = ?, suggested_publications_json = ?, updated_at = datetime('now')
+           WHERE id = ?`
+        ).bind(JSON.stringify(normRej), JSON.stringify(normSug), row.id)
+      );
+
+      // Keep `submission_publications` join table in sync if migration 0006 is present
+      subStmts.push(
+        env.DB.prepare("DELETE FROM submission_publications WHERE submission_id = ?").bind(row.id)
+      );
+      for (const pubName of normRej) {
+        const pubSlug = slugify(pubName);
+        if (!pubSlug) continue;
+        subStmts.push(
+          env.DB.prepare(
+            "INSERT OR IGNORE INTO submission_publications (submission_id, pub_name, pub_slug) VALUES (?, ?, ?)"
+          ).bind(row.id, pubName, pubSlug)
+        );
+      }
+    }
+
+    for (let i = 0; i < subStmts.length; i += 50) {
+      try {
+        await env.DB.batch(subStmts.slice(i, i + 50));
+      } catch {
+        // If submission_publications doesn't exist yet, fall back to updating submissions only
+        const fallback = subStmts.filter((s) => s && typeof s.run === "function");
+        for (const stmt of fallback) {
+          await stmt.run().catch(() => {});
+        }
+        break;
+      }
+    }
+
+    await env.DB.prepare("INSERT OR REPLACE INTO site_meta (key, value) VALUES (?, '1')")
+      .bind(TRAILING_THE_META_KEY)
+      .run();
+
+    normalizedTheDbs.add(env.DB);
+    return true;
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        event: "publications_trailing_the_normalize_warning",
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+    return false;
+  }
 }
 
 export function getSeedPublicationNames() {
@@ -62,6 +206,7 @@ export async function getActivePublicationNames(env) {
   }
 
   const seeded = await ensurePublicationsSeeded(env);
+  await ensureTrailingTheNormalized(env);
 
   if (seeded) {
     try {
@@ -131,6 +276,7 @@ export async function getPublicationNotesMap(env) {
 
 export async function listPublicationsWithUsage(env) {
   const seeded = await ensurePublicationsSeeded(env);
+  await ensureTrailingTheNormalized(env);
 
   let pubRows = [];
   if (seeded) {
@@ -273,7 +419,7 @@ export async function listPublicationsWithUsage(env) {
 }
 
 export async function addPublication(env, rawName) {
-  const name = String(rawName || "").trim();
+  const name = normalizeTrailingThePublication(rawName);
   if (!name) throw new Error("Publication name is required.");
   if (name.length > 140) throw new Error("Publication name is too long (max 140 characters).");
 

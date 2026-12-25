@@ -10,7 +10,18 @@
     "binding": "ASSETS",
     "html_handling": "auto-trailing-slash",
     "not_found_handling": "none",
-    "run_worker_first": ["/api/*", "/admin", "/admin/*", "/story/*", "/constellation/*", "/publications.json"]
+    "run_worker_first": [
+      "/api/*",
+      "/admin",
+      "/admin/*",
+      "/story/*",
+      "/constellation/*",
+      "/archive",
+      "/archive/*",
+      "/sitemap.xml",
+      "/robots.txt",
+      "/publications.json"
+    ]
   },
   "observability": {
     "enabled": true,
