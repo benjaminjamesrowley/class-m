@@ -59,11 +59,10 @@ export const CACHE_POLICIES = {
   },
 };
 
-const BUMP_DATA_VERSION_SQL = `INSERT OR REPLACE INTO site_meta (key, value)
-VALUES (
-  'data_version',
-  CAST(COALESCE((SELECT CAST(value AS INTEGER) FROM site_meta WHERE key = 'data_version'), 0) + 1 AS TEXT)
-)`;
+const BUMP_DATA_VERSION_SQL = `INSERT INTO site_meta (key, value)
+VALUES ('data_version', '1')
+ON CONFLICT(key) DO UPDATE SET
+  value = CAST(COALESCE(CAST(site_meta.value AS INTEGER), 0) + 1 AS TEXT)`;
 
 function getDefaultCache() {
   try {

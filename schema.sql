@@ -122,91 +122,73 @@ CREATE TRIGGER IF NOT EXISTS trg_submissions_cache_v_ins
 AFTER INSERT ON submissions
 WHEN NEW.status IN ('published', 'delisted')
 BEGIN
-  INSERT OR REPLACE INTO site_meta (key, value)
-  VALUES (
-    'data_version',
-    CAST(COALESCE((SELECT CAST(value AS INTEGER) FROM site_meta WHERE key = 'data_version'), 0) + 1 AS TEXT)
-  );
+  UPDATE site_meta
+  SET value = CAST(COALESCE(CAST(value AS INTEGER), 0) + 1 AS TEXT)
+  WHERE key = 'data_version';
 END;
 
 CREATE TRIGGER IF NOT EXISTS trg_submissions_cache_v_upd
 AFTER UPDATE ON submissions
 WHEN OLD.status IN ('published', 'delisted') OR NEW.status IN ('published', 'delisted')
 BEGIN
-  INSERT OR REPLACE INTO site_meta (key, value)
-  VALUES (
-    'data_version',
-    CAST(COALESCE((SELECT CAST(value AS INTEGER) FROM site_meta WHERE key = 'data_version'), 0) + 1 AS TEXT)
-  );
+  UPDATE site_meta
+  SET value = CAST(COALESCE(CAST(value AS INTEGER), 0) + 1 AS TEXT)
+  WHERE key = 'data_version';
 END;
 
 CREATE TRIGGER IF NOT EXISTS trg_submissions_cache_v_del
 AFTER DELETE ON submissions
 WHEN OLD.status IN ('published', 'delisted')
 BEGIN
-  INSERT OR REPLACE INTO site_meta (key, value)
-  VALUES (
-    'data_version',
-    CAST(COALESCE((SELECT CAST(value AS INTEGER) FROM site_meta WHERE key = 'data_version'), 0) + 1 AS TEXT)
-  );
+  UPDATE site_meta
+  SET value = CAST(COALESCE(CAST(value AS INTEGER), 0) + 1 AS TEXT)
+  WHERE key = 'data_version';
 END;
 
 CREATE TRIGGER IF NOT EXISTS trg_authors_cache_v_ins
 AFTER INSERT ON authors
 BEGIN
-  INSERT OR REPLACE INTO site_meta (key, value)
-  VALUES (
-    'data_version',
-    CAST(COALESCE((SELECT CAST(value AS INTEGER) FROM site_meta WHERE key = 'data_version'), 0) + 1 AS TEXT)
-  );
+  UPDATE site_meta
+  SET value = CAST(COALESCE(CAST(value AS INTEGER), 0) + 1 AS TEXT)
+  WHERE key = 'data_version';
 END;
 
 CREATE TRIGGER IF NOT EXISTS trg_authors_cache_v_upd
 AFTER UPDATE ON authors
 BEGIN
-  INSERT OR REPLACE INTO site_meta (key, value)
-  VALUES (
-    'data_version',
-    CAST(COALESCE((SELECT CAST(value AS INTEGER) FROM site_meta WHERE key = 'data_version'), 0) + 1 AS TEXT)
-  );
+  UPDATE site_meta
+  SET value = CAST(COALESCE(CAST(value AS INTEGER), 0) + 1 AS TEXT)
+  WHERE key = 'data_version';
 END;
 
 CREATE TRIGGER IF NOT EXISTS trg_authors_cache_v_del
 AFTER DELETE ON authors
 BEGIN
-  INSERT OR REPLACE INTO site_meta (key, value)
-  VALUES (
-    'data_version',
-    CAST(COALESCE((SELECT CAST(value AS INTEGER) FROM site_meta WHERE key = 'data_version'), 0) + 1 AS TEXT)
-  );
+  UPDATE site_meta
+  SET value = CAST(COALESCE(CAST(value AS INTEGER), 0) + 1 AS TEXT)
+  WHERE key = 'data_version';
 END;
 
 CREATE TRIGGER IF NOT EXISTS trg_publications_cache_v_ins
 AFTER INSERT ON publications
 BEGIN
-  INSERT OR REPLACE INTO site_meta (key, value)
-  VALUES (
-    'data_version',
-    CAST(COALESCE((SELECT CAST(value AS INTEGER) FROM site_meta WHERE key = 'data_version'), 0) + 1 AS TEXT)
-  );
+  UPDATE site_meta
+  SET value = CAST(COALESCE(CAST(value AS INTEGER), 0) + 1 AS TEXT)
+  WHERE key = 'data_version';
 END;
 
 CREATE TRIGGER IF NOT EXISTS trg_publications_cache_v_upd
 AFTER UPDATE ON publications
 BEGIN
-  INSERT OR REPLACE INTO site_meta (key, value)
-  VALUES (
-    'data_version',
-    CAST(COALESCE((SELECT CAST(value AS INTEGER) FROM site_meta WHERE key = 'data_version'), 0) + 1 AS TEXT)
-  );
+  UPDATE site_meta
+  SET value = CAST(COALESCE(CAST(value AS INTEGER), 0) + 1 AS TEXT)
+  WHERE key = 'data_version';
 END;
 
 CREATE TRIGGER IF NOT EXISTS trg_publications_cache_v_del
 AFTER DELETE ON publications
 BEGIN
-  INSERT OR REPLACE INTO site_meta (key, value)
-  VALUES (
-    'data_version',
-    CAST(COALESCE((SELECT CAST(value AS INTEGER) FROM site_meta WHERE key = 'data_version'), 0) + 1 AS TEXT)
-  );
+  UPDATE site_meta
+  SET value = CAST(COALESCE(CAST(value AS INTEGER), 0) + 1 AS TEXT)
+  WHERE key = 'data_version';
 END;
