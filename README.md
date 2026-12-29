@@ -69,5 +69,6 @@ Built with **Eleventy 3** (static UI shell) + vanilla JS/CSS + **Cloudflare Work
 ## Customization Notes
 
 - **CSS theme & colors**: Edit the CSS custom properties at the top of `src/css/styles.css`.
-- **Word cap / rules**: Adjust `src/_data/site.json` and `wrangler.jsonc` (`MAX_WORD_COUNT`, `MIN_REJECTIONS`).
+- **Word & character caps / rules**: Adjust `src/_data/site.json` and `wrangler.jsonc` (`MAX_WORD_COUNT`, `MAX_CHAR_COUNT`, `MIN_REJECTIONS`).
+- **Starfield notice**: Edit `starfield-notice.md` in the repository root. Leave it empty (or with only comments/whitespace) to hide the notice.
 - **Publications directory**: Managed directly in `/admin/` → **Publications** (seeded once from `src/_data/publications.json` into D1; supports Add, Rename, Remove, Consolidate, and public explainer notes for retired names).

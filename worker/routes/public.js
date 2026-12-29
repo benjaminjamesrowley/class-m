@@ -248,7 +248,7 @@ function applyShellRewriter(assetResponse, options) {
       })
       .on("#overlay-star-id", {
         element(el) {
-          el.setInnerContent(`CLASS-M // ${initialStory.slug.toUpperCase()}`);
+          el.setInnerContent(`CLASS-M // ${String(initialStory.title || "SIGNAL").toUpperCase()}`);
         },
       })
       .on("#overlay-story-title", {

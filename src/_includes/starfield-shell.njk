@@ -107,6 +107,29 @@
     </div>
   </aside>
 
+  {% if starfieldNotice.enabled %}
+  <!-- Configurable Starfield Notice (edit starfield-notice.md; leave empty to hide) -->
+  <aside
+    id="starfield-notice"
+    class="starfield-notice"
+    data-notice-hash="{{ starfieldNotice.hash }}"
+    role="status"
+    aria-live="polite"
+    aria-label="Site notice"
+    hidden
+  >
+    <button
+      type="button"
+      class="starfield-notice-close"
+      id="starfield-notice-close-btn"
+      aria-label="Dismiss notice"
+    >×</button>
+    <div class="starfield-notice-body">
+      {{ starfieldNotice.html | safe }}
+    </div>
+  </aside>
+  {% endif %}
+
   <!-- Bottom Telemetry & Controls HUD -->
   <footer class="hud-bottom">
     <div class="hud-telemetry" id="hud-telemetry">

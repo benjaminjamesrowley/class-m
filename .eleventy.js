@@ -1,5 +1,6 @@
 module.exports = function (eleventyConfig) {
   eleventyConfig.setServerOptions({ showAllHosts: true });
+  eleventyConfig.addWatchTarget("./starfield-notice.md");
 
   /* //////////////////////////////////////////////////
   PASS THROUGH UNCHANGED

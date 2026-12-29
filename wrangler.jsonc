@@ -54,6 +54,7 @@
     "ENVIRONMENT": "production",
     "SITE_URL": "https://class-m-lit.com",
     "MAX_WORD_COUNT": "1000",
+    "MAX_CHAR_COUNT": "10000",
     "MIN_REJECTIONS": "3",
     "SUBMISSION_FEE_CENTS": "300",
     "EMAIL_FROM": "noreply@class-m-lit.com",
@@ -97,6 +98,7 @@
       "vars": {
         "ENVIRONMENT": "staging",
         "MAX_WORD_COUNT": "1000",
+        "MAX_CHAR_COUNT": "10000",
         "MIN_REJECTIONS": "3",
         "SUBMISSION_FEE_CENTS": "300",
         "EMAIL_FROM": "noreply@class-m-lit.com",

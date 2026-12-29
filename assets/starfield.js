@@ -54,6 +54,11 @@
   const welcomeEnterBtn = document.getElementById("welcome-enter-btn");
   const WELCOME_STORAGE_KEY = "class-m-welcome-seen-v1";
 
+  // Configurable Starfield Notice elements
+  const starfieldNotice = document.getElementById("starfield-notice");
+  const starfieldNoticeCloseBtn = document.getElementById("starfield-notice-close-btn");
+  const NOTICE_STORAGE_PREFIX = "class-m-starfield-notice-dismissed-v1:";
+
   // =========================================================================
   // 3D WORLD CONFIGURATION
   // =========================================================================
@@ -890,11 +895,69 @@
   }
 
   // =========================================================================
+  // CONFIGURABLE STARFIELD NOTICE
+  // =========================================================================
+  function getNoticeStorageKey() {
+    const hash = starfieldNotice && starfieldNotice.dataset.noticeHash;
+    return hash ? `${NOTICE_STORAGE_PREFIX}${hash}` : "";
+  }
+
+  function isStarfieldNoticeDismissed() {
+    const key = getNoticeStorageKey();
+    if (!key) return true;
+    try {
+      return window.localStorage.getItem(key) === "1";
+    } catch {
+      return false;
+    }
+  }
+
+  function dismissStarfieldNotice() {
+    if (!starfieldNotice) return;
+    starfieldNotice.hidden = true;
+    const key = getNoticeStorageKey();
+    if (!key) return;
+    try {
+      window.localStorage.setItem(key, "1");
+    } catch {
+      // Ignore storage errors in private browsing
+    }
+  }
+
+  function syncStarfieldNoticeVisibility() {
+    if (!starfieldNotice) return;
+    starfieldNotice.hidden = isStarfieldNoticeDismissed() || isAnyModalOpen();
+  }
+
+  if (starfieldNoticeCloseBtn) {
+    starfieldNoticeCloseBtn.addEventListener("click", dismissStarfieldNotice);
+  }
+
+  // Dismiss notice when navigating away from the starfield to the submissions portal
+  app.addEventListener("click", (event) => {
+    const link = event.target.closest("a[href]");
+    if (!link) return;
+    try {
+      const dest = new URL(link.getAttribute("href"), window.location.origin);
+      if (dest.origin === window.location.origin && /^\/submit(?:\/|$)/.test(dest.pathname)) {
+        dismissStarfieldNotice();
+      }
+    } catch {
+      // Ignore malformed href
+    }
+  });
+
+  window.addEventListener("pageshow", () => {
+    syncStarfieldNoticeVisibility();
+  });
+
+  // =========================================================================
   // WELCOME MODAL
   // =========================================================================
   function openWelcomeModal() {
     if (!welcomeOverlay) return;
     welcomeOverlay.hidden = false;
+    syncStarfieldNoticeVisibility();
   }
 
   function closeWelcomeModal() {
@@ -905,6 +968,7 @@
     } catch {
       // Ignore storage errors in private browsing
     }
+    syncStarfieldNoticeVisibility();
     ensureRenderLoopRunning({ paintOnce: true });
   }
 
@@ -1119,11 +1183,17 @@
     return list[(idx + 1) % list.length] || null;
   }
 
-  function openStoryOverlay(story, { pushHistory = true } = {}) {
+  function openStoryOverlay(story, { pushHistory = true, dismissNotice = true } = {}) {
     if (!story) return;
     activeStorySlug = story.slug;
 
-    overlayStarId.textContent = `CLASS-M // ${story.slug.toUpperCase()}`;
+    if (dismissNotice) {
+      dismissStarfieldNotice();
+    } else if (starfieldNotice) {
+      starfieldNotice.hidden = true;
+    }
+
+    overlayStarId.textContent = `CLASS-M // ${(story.title || "SIGNAL").toUpperCase()}`;
     overlayTitle.textContent = story.title;
 
     overlayMeta.replaceChildren();
@@ -1261,6 +1331,7 @@
     overlay.hidden = true;
     overlayScroll.scrollTop = 0;
     overlayProgress.style.width = "0%";
+    syncStarfieldNoticeVisibility();
     if (pushHistory) {
       const returnUrl = buildFilterUrl();
       if (window.location.pathname + window.location.search !== returnUrl) {
@@ -2203,7 +2274,7 @@
     if (activeStorySlug) {
       const initial = stories.find((s) => s.slug === activeStorySlug);
       if (initial) {
-        openStoryOverlay(initial, { pushHistory: false });
+        openStoryOverlay(initial, { pushHistory: false, dismissNotice: false });
       }
     } else if (hasActiveFilter()) {
       focusConstellation();
@@ -2220,6 +2291,7 @@
       }
     }
 
+    syncStarfieldNoticeVisibility();
     ensureRenderLoopRunning({ paintOnce: true });
   }
 
