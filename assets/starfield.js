@@ -1218,7 +1218,7 @@
     }
 
     overlayMeta.appendChild(
-      document.createTextNode(` · ${story.wordCount} words (${story.readMinutes} min)`)
+      document.createTextNode(` · ${story.wordCount} words (${story.readMinutes}-min read)`)
     );
 
     // Genre badges

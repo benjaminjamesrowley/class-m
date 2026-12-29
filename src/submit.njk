@@ -30,7 +30,6 @@ pageTitle: Submit a Story
     <form
       id="submission-form"
       data-max-words="{{ site.maxWordCount }}"
-      data-max-chars="{{ site.maxCharCount }}"
       data-min-rejections="{{ site.minRejections }}"
       data-max-genres="{{ site.maxGenres }}"
       novalidate
@@ -121,7 +120,7 @@ pageTitle: Submit a Story
       <div class="form-field">
         <div class="form-label">
           <label for="story-markdown">Story (Markdown-formatted text) *</label>
-          <span id="word-counter" class="word-counter">0 / {{ site.maxWordCount }} words · 0 / 10,000 chars</span>
+          <span id="word-counter" class="word-counter">0 / {{ site.maxWordCount }} words</span>
         </div>
         <input id="story-word-count" name="wordCount" type="hidden" value="0">
 

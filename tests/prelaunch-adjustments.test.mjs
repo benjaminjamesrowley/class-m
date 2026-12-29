@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { afterEach, describe, it } from "node:test";
 import { handleCreateCheckout } from "../worker/routes/create-checkout.js";
-import { handleStoryPage } from "../worker/routes/public.js";
+import { handleArchivePage, handleStoryPage } from "../worker/routes/public.js";
 import { createTestD1, readRepoFile } from "./helpers/d1-mock.mjs";
 
 const require = createRequire(import.meta.url);
@@ -108,12 +108,49 @@ describe("Story Header Displays Title Instead of Slug", () => {
     assert.equal(res.status, 200);
     assert.equal(captured.get("#overlay-star-id"), "CLASS-M // MEWS");
     assert.notEqual(captured.get("#overlay-star-id"), "CLASS-M // MEWS-4808");
+    assert.match(captured.get("#overlay-story-meta") || "", /120 words \(1-min read\)/);
   });
 
-  it("uses story.title rather than story.slug in assets/starfield.js", () => {
+  it("uses story.title rather than story.slug and '(x-min read)' in assets/starfield.js", () => {
     const js = readRepoFile("assets/starfield.js");
     assert.match(js, /overlayStarId\.textContent\s*=\s*`CLASS-M \/\/ \$\{\(story\.title \|\| "SIGNAL"\)\.toUpperCase\(\)\}`/);
     assert.doesNotMatch(js, /story\.slug\.toUpperCase\(\)/);
+    assert.match(js, /\(\$\{story\.readMinutes\}-min read\)/);
+    assert.doesNotMatch(js, /\(\$\{story\.readMinutes\} min\)/);
+  });
+
+  it("renders '(x-min read)' on /archive/, omits char count from /submit/, and omits STARFIELD button from /admin/", async () => {
+    const db = createTestD1();
+    await db
+      .prepare(
+        `INSERT INTO submissions (
+          id, status, title, slug, author_id, author_name, email,
+          genres_json, rejected_by_json, word_count, markdown, rendered_html, published_at
+        ) VALUES (
+          'sub-read', 'published', 'Mews', 'mews-4808', 'clara-vance', 'Clara Vance', 'c@example.com',
+          '["Literary"]', '["Granta","Tin House","AGNI"]', 420, 'Story body', '<p>Story body</p>', datetime('now')
+        )`
+      )
+      .run();
+
+    const archiveRes = await handleArchivePage(
+      new Request("https://class-m-lit.com/archive/"),
+      { DB: db, SITE_URL: "https://class-m-lit.com" },
+      {}
+    );
+    assert.equal(archiveRes.status, 200);
+    const archiveHtml = await archiveRes.text();
+    assert.match(archiveHtml, /420 words \(3-min read\)/);
+    assert.doesNotMatch(archiveHtml, /420 words \(3 min\)/);
+
+    const submitNjk = readRepoFile("src/submit.njk");
+    assert.doesNotMatch(submitNjk, /chars/);
+    const submitJs = readRepoFile("assets/submit.js");
+    assert.doesNotMatch(submitJs, /MAX_CHARS/);
+
+    const adminNjk = readRepoFile("src/admin.njk");
+    assert.doesNotMatch(adminNjk, />STARFIELD</);
+    assert.match(adminNjk, /<a href="\/" class="brand-logo">/);
   });
 });
 

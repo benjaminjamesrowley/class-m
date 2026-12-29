@@ -4,7 +4,6 @@
   "description": "CLASS-M is a home for the stories no one else wanted.",
   "url": "https://class-m-lit.com",
   "maxWordCount": 1000,
-  "maxCharCount": 10000,
   "minRejections": 3,
   "maxGenres": 3,
   "submissionFeeUsd": 3,

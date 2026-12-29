@@ -3,7 +3,6 @@
   if (!form) return;
 
   const MAX_WORDS = Number(form.dataset.maxWords) || 1000;
-  const MAX_CHARS = Number(form.dataset.maxChars) || 10000;
   const MIN_REJECTIONS = Number(form.dataset.minRejections) || 3;
   const MAX_GENRES = Number(form.dataset.maxGenres) || 3;
 
@@ -250,10 +249,9 @@
 
   function updateWordCount() {
     const count = countWords(markdownInput.value);
-    const charCount = markdownInput.value.trim().length;
     wordCountHidden.value = String(count);
-    wordCounterEl.textContent = `${count.toLocaleString()} / ${MAX_WORDS.toLocaleString()} words · ${charCount.toLocaleString()} / ${MAX_CHARS.toLocaleString()} chars`;
-    wordCounterEl.classList.toggle("is-over", count > MAX_WORDS || charCount > MAX_CHARS);
+    wordCounterEl.textContent = `${count} / ${MAX_WORDS} words`;
+    wordCounterEl.classList.toggle("is-over", count > MAX_WORDS);
     return count;
   }
 
@@ -452,11 +450,6 @@
     }
     if (!markdown || wordCount < 1) {
       return showStatus("Please paste your story in Markdown format.");
-    }
-    if (markdown.length > MAX_CHARS) {
-      return showStatus(
-        `Your story is ${markdown.length.toLocaleString()} characters — our maximum is ${MAX_CHARS.toLocaleString()} characters.`
-      );
     }
     if (wordCount > MAX_WORDS) {
       return showStatus(
