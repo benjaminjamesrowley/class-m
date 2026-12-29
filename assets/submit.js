@@ -543,4 +543,5 @@
   if (returnStatus !== "success") {
     restoreDraft();
   }
+  updateWordCount();
 })();

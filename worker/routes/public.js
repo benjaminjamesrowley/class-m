@@ -98,7 +98,7 @@ function buildStoryOverlayFragments(story) {
   const datePart = story.dateFormatted
     ? `<span>·</span><time datetime="${escapeHtml(story.dateIso)}">${escapeHtml(story.dateFormatted)}</time>`
     : "";
-  const wordPart = `<span>·</span><span>${story.wordCount} words (${story.readMinutes} min)</span>`;
+  const wordPart = `<span>·</span><span>${story.wordCount} words (${story.readMinutes}-min read)</span>`;
   const metaHtml = `${authorBtn}${datePart}${wordPart}`;
 
   const genresHtml = (story.genres || [])
@@ -248,7 +248,7 @@ function applyShellRewriter(assetResponse, options) {
       })
       .on("#overlay-star-id", {
         element(el) {
-          el.setInnerContent(`CLASS-M // ${initialStory.slug.toUpperCase()}`);
+          el.setInnerContent(`CLASS-M // ${String(initialStory.title || "SIGNAL").toUpperCase()}`);
         },
       })
       .on("#overlay-story-title", {
@@ -1014,7 +1014,7 @@ export async function handleArchivePage(request, env, ctx) {
                 <a href="${escapeHtml(authorHref)}" class="meta-author-link">${escapeHtml(story.authorName)}</a>
                 ${datePart}
                 <span>·</span>
-                <span>${story.wordCount} words (${story.readMinutes} min)</span>
+                <span>${story.wordCount} words (${story.readMinutes}-min read)</span>
               </div>
               ${genreLinks ? `<div class="archive-card-tags">${genreLinks}</div>` : ""}
               ${venueLinks ? `<div class="archive-card-rejections"><span class="rejections-label">REJECTED BY:</span>${venueLinks}</div>` : ""}

@@ -74,6 +74,66 @@ function isUniqueConstraintError(err) {
   return /UNIQUE constraint failed/i.test(msg);
 }
 
+async function readJsonWithSizeLimit(request, maxBytes) {
+  const contentLengthHeader = request.headers.get("Content-Length");
+  if (contentLengthHeader !== null) {
+    const declaredLength = Number(contentLengthHeader);
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+      return { ok: false, reason: "payload_too_large" };
+    }
+  }
+
+  let rawText = "";
+  if (request.body && typeof request.body.getReader === "function") {
+    const reader = request.body.getReader();
+    const chunks = [];
+    let totalBytes = 0;
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => {});
+          return { ok: false, reason: "payload_too_large" };
+        }
+        chunks.push(value);
+      }
+    } catch {
+      return { ok: false, reason: "invalid_json" };
+    }
+
+    const merged = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    rawText = new TextDecoder().decode(merged);
+  } else {
+    try {
+      rawText = await request.text();
+    } catch {
+      return { ok: false, reason: "invalid_json" };
+    }
+    if (new TextEncoder().encode(rawText).byteLength > maxBytes) {
+      return { ok: false, reason: "payload_too_large" };
+    }
+  }
+
+  try {
+    const body = JSON.parse(rawText);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return { ok: false, reason: "invalid_json" };
+    }
+    return { ok: true, body };
+  } catch {
+    return { ok: false, reason: "invalid_json" };
+  }
+}
+
 async function findExistingActiveSubmission(env, { clientDraftId, fingerprint, email, title }) {
   if (clientDraftId && fingerprint) {
     const exact = await env.DB.prepare(
@@ -184,16 +244,25 @@ async function handleCheckoutOutcomeForApi(prep, { submission, siteUrl }) {
 }
 
 export async function handleCreateCheckout(request, env, { fetchImpl = fetch, nowMs = Date.now() } = {}) {
-  let body;
-  try {
-    body = await request.json();
-  } catch {
-    return jsonResponse({ error: "Invalid JSON payload." }, 400);
-  }
-
   const maxWords = Number(env.MAX_WORD_COUNT) || 1000;
+  const maxChars = Number(env.MAX_CHAR_COUNT) || 10000;
   const minRejections = Number(env.MIN_REJECTIONS) || 3;
   const feeCents = Number(env.SUBMISSION_FEE_CENTS) || 300;
+  const maxPayloadBytes = Math.max(32768, maxChars * 4 + 16384);
+
+  const parsed = await readJsonWithSizeLimit(request, maxPayloadBytes);
+  if (!parsed.ok) {
+    if (parsed.reason === "payload_too_large") {
+      return jsonResponse(
+        {
+          error: `Submission payload is too large. Stories must be ${maxChars.toLocaleString()} characters or fewer.`,
+        },
+        413
+      );
+    }
+    return jsonResponse({ error: "Invalid JSON payload." }, 400);
+  }
+  const body = parsed.body;
 
   const title = String(body.title || "").trim();
   const authorName = String(body.authorName || "").trim();
@@ -210,12 +279,23 @@ export async function handleCreateCheckout(request, env, { fetchImpl = fetch, no
   const referralDetail = String(body.referralDetail || "").trim().slice(0, 140);
   const rawPromoCode = String(body.promoCode || "").trim().toUpperCase();
   const clientDraftId = normalizeClientDraftId(body.clientDraftId);
-  const wordCount = countWords(markdown);
 
   if (!title) return jsonResponse({ error: "Story title is required." }, 400);
+  if (title.length > 140) {
+    return jsonResponse({ error: "Story title must be 140 characters or fewer." }, 400);
+  }
   if (!authorName) return jsonResponse({ error: "Author name is required." }, 400);
-  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (authorName.length > 100) {
+    return jsonResponse({ error: "Author name must be 100 characters or fewer." }, 400);
+  }
+  if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return jsonResponse({ error: "A valid email address is required." }, 400);
+  }
+  if (authorBio.length > 280) {
+    return jsonResponse({ error: "Author bio must be 280 characters or fewer." }, 400);
+  }
+  if (authorWebsite.length > 300) {
+    return jsonResponse({ error: "Author website URL must be 300 characters or fewer." }, 400);
   }
   if (genres.length < 1 || genres.length > 3) {
     return jsonResponse({ error: "Select between 1 and 3 genres." }, 400);
@@ -223,7 +303,35 @@ export async function handleCreateCheckout(request, env, { fetchImpl = fetch, no
   if (rejectedBy.length < minRejections) {
     return jsonResponse({ error: `Select at least ${minRejections} rejection venues.` }, 400);
   }
-  if (!markdown || wordCount < 1) {
+  if (rejectedBy.length > 50 || rejectedBy.some((v) => v.length > 120)) {
+    return jsonResponse({ error: "Rejection venues list exceeds allowed length." }, 400);
+  }
+  if (suggestedPublications.length > 50 || suggestedPublications.some((v) => v.length > 120)) {
+    return jsonResponse({ error: "Suggested publications list exceeds allowed length." }, 400);
+  }
+  if (rawPromoCode.length > 40) {
+    return jsonResponse(
+      {
+        error:
+          "Invalid promo code. Clear the promo code field to proceed with checkout, or check your spelling.",
+      },
+      400
+    );
+  }
+  if (!markdown) {
+    return jsonResponse({ error: "Story text is required." }, 400);
+  }
+  if (markdown.length > maxChars) {
+    return jsonResponse(
+      {
+        error: `Story exceeds the ${maxChars.toLocaleString()}-character limit (${markdown.length.toLocaleString()} characters).`,
+      },
+      400
+    );
+  }
+
+  const wordCount = countWords(markdown);
+  if (wordCount < 1) {
     return jsonResponse({ error: "Story text is required." }, 400);
   }
   if (wordCount > maxWords) {
