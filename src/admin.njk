@@ -393,13 +393,13 @@ eleventyExcludeFromCollections: true
       </article>
     </div>
 
-    <!-- Cloudflare D1 Database Usage & Daily Quota -->
+    <!-- Cloudflare D1 Database Usage & Monthly Workers Paid Allowance -->
     <div class="insights-section-head">
       <div>
-        <p class="eyebrow" style="margin-bottom: 2px;">CLOUDFLARE D1 TELEMETRY</p>
-        <h2 class="insights-section-title">D1 Database Usage &amp; Daily Free Limits</h2>
+        <p class="eyebrow" style="margin-bottom: 2px;">CLOUDFLARE D1 TELEMETRY // WORKERS PAID</p>
+        <h2 class="insights-section-title">D1 Database Usage &amp; Monthly Allowance</h2>
       </div>
-      <span class="form-hint" id="d1-reset-note">Daily free limits reset at 00:00 UTC</span>
+      <span class="form-hint" id="d1-reset-note">Workers Paid includes 25B rows read &amp; 50M rows written / month</span>
     </div>
 
     <div id="d1-setup-notice" class="subpage-card insights-notice-card" hidden></div>
@@ -408,22 +408,22 @@ eleventyExcludeFromCollections: true
       <div class="insights-two-col" style="margin-bottom: 16px;">
         <div class="kpi-card" id="d1-reads-card">
           <div class="quota-card-head">
-            <span class="kpi-label">ROWS READ TODAY (UTC)</span>
+            <span class="kpi-label">ROWS READ (LAST 30 DAYS)</span>
             <span class="quota-pct" id="d1-reads-pct">0%</span>
           </div>
           <span class="kpi-value" id="d1-reads-val">—</span>
           <div class="quota-bar"><div class="quota-bar-fill" id="d1-reads-bar"></div></div>
-          <span class="kpi-sub" id="d1-reads-sub">of 5,000,000 free daily limit</span>
+          <span class="kpi-sub" id="d1-reads-sub">of 25,000,000,000 monthly included (Workers Paid)</span>
         </div>
 
         <div class="kpi-card" id="d1-writes-card">
           <div class="quota-card-head">
-            <span class="kpi-label">ROWS WRITTEN TODAY (UTC)</span>
+            <span class="kpi-label">ROWS WRITTEN (LAST 30 DAYS)</span>
             <span class="quota-pct" id="d1-writes-pct">0%</span>
           </div>
           <span class="kpi-value" id="d1-writes-val">—</span>
           <div class="quota-bar"><div class="quota-bar-fill" id="d1-writes-bar"></div></div>
-          <span class="kpi-sub" id="d1-writes-sub">of 100,000 free daily limit</span>
+          <span class="kpi-sub" id="d1-writes-sub">of 50,000,000 monthly included (Workers Paid)</span>
         </div>
       </div>
 
@@ -441,12 +441,12 @@ eleventyExcludeFromCollections: true
         <div class="kpi-card">
           <span class="kpi-label">READ QUERIES TODAY</span>
           <span class="kpi-value" id="d1-today-read-q">—</span>
-          <span class="kpi-sub">SQL read executions (UTC)</span>
+          <span class="kpi-sub" id="d1-today-read-rows">SQL read executions (UTC)</span>
         </div>
         <div class="kpi-card">
           <span class="kpi-label">WRITE QUERIES TODAY</span>
           <span class="kpi-value" id="d1-today-write-q">—</span>
-          <span class="kpi-sub">SQL write executions (UTC)</span>
+          <span class="kpi-sub" id="d1-today-write-rows">SQL write executions (UTC)</span>
         </div>
       </div>
     </div>

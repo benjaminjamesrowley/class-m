@@ -1992,12 +1992,16 @@ a:hover {
   border-color: var(--dwarf-red);
 }
 
+.subpage-card .archive-card-title,
 .archive-card-title {
   margin: 0;
   font-family: var(--font-reading);
   font-size: 1.25rem;
   font-weight: 600;
-  line-height: 1.3;
+  line-height: 1.25;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--ink-primary);
 }
 
 .archive-card-title a {
@@ -2012,25 +2016,79 @@ a:hover {
 }
 
 .archive-card-meta {
+  margin: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   font-size: 0.74rem;
+  line-height: 1.35;
   color: var(--ink-muted);
 }
 
-.archive-card-tags,
-.archive-card-rejections {
+.archive-card-tags {
+  margin: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
 
+.archive-card-rejections {
+  margin: 0;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.archive-card-rejections .rejections-label,
+.archive-card-rejections .tag-chip,
+.archive-card-rejections .rejections-more {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.archive-card-rejections .tag-chip.is-truncated {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rejections-more {
+  font-size: 0.64rem;
+  color: var(--ink-muted);
+  letter-spacing: 0.04em;
+}
+
 .archive-card-tags a,
 .archive-card-rejections a {
   text-decoration: none;
+}
+
+.latest-stories-list {
+  gap: 10px;
+}
+
+.latest-stories-drawer .archive-card {
+  padding: 12px 14px;
+  gap: 8px;
+}
+
+.latest-stories-drawer .archive-card-title {
+  font-size: 1.08rem;
+}
+
+.latest-stories-drawer .archive-card-meta {
+  font-size: 0.7rem;
+}
+
+.latest-stories-pagination {
+  margin-top: 2px;
+  padding-top: 12px;
 }
 
 .archive-pagination {

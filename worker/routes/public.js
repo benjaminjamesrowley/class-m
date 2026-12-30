@@ -980,7 +980,7 @@ export async function handleArchivePage(request, env, ctx) {
     page > 1 ? (page === 2 ? `${siteUrl}/archive/` : `${siteUrl}/archive/?page=${page - 1}`) : "";
   const nextUrl = page < totalPages ? `${siteUrl}/archive/?page=${page + 1}` : "";
 
-  const pageTitle = page === 1 ? `Latest Stories Archive — ${siteName}` : `Stories Archive (Page ${page}) — ${siteName}`;
+  const pageTitle = page === 1 ? `Latest Stories — ${siteName}` : `Latest Stories (Page ${page}) — ${siteName}`;
   const pageDesc = `Browse all ${total.toLocaleString()} rejected stories published on ${siteName}, newest first.`;
 
   const cardsHtml = stories.length
@@ -1069,17 +1069,16 @@ export async function handleArchivePage(request, env, ctx) {
           <span class="brand-name">${escapeHtml(siteName)}</span>
         </a>
         <nav class="hud-nav" aria-label="Primary navigation">
-          <a href="/" class="hud-btn">← STARFIELD</a>
-          <a href="/archive/" class="hud-btn is-active">ARCHIVE</a>
+          <a href="/archive/" class="hud-btn is-active">LATEST STORIES</a>
           <a href="/submit/" class="hud-btn hud-btn--accent">SUBMIT</a>
         </nav>
       </header>
 
       <main class="subpage-card">
-        <p class="eyebrow">CHRONOLOGICAL INDEX // ${total.toLocaleString()} PUBLISHED ${total === 1 ? "STORY" : "STORIES"}</p>
-        <h1>Latest Stories in the Archive</h1>
+        <p class="eyebrow">ALL STORIES // LATEST FIRST</p>
+        <h1>Latest Stories</h1>
         <p class="form-hint" style="margin-bottom: 22px;">
-          Every published story on ${escapeHtml(siteName)}, newest first. Click any story to read it inside the 3D starfield, or follow a genre, journal, or author link to view its constellation.
+          Every published story on ${escapeHtml(siteName)}. Click any story to read, or follow a genre, journal, or author link to view its constellation.
         </p>
 
         <section class="archive-list" aria-label="Published stories">
@@ -1089,6 +1088,62 @@ export async function handleArchivePage(request, env, ctx) {
         ${paginationHtml}
       </main>
     </div>
+    <script>
+      (function () {
+        function trimRejections() {
+          document.querySelectorAll(".archive-card-rejections").forEach(function (row) {
+            var chips = Array.prototype.slice.call(row.querySelectorAll(".tag-chip--venue"));
+            if (!chips.length) return;
+            var oldMore = row.querySelector(".rejections-more");
+            if (oldMore) oldMore.remove();
+            chips.forEach(function (c) {
+              c.hidden = false;
+              c.classList.remove("is-truncated");
+            });
+            var maxW = row.clientWidth;
+            if (maxW <= 0) return;
+            var last = chips[chips.length - 1];
+            if (last.offsetLeft + last.offsetWidth <= maxW) return;
+
+            var more = document.createElement("span");
+            more.className = "rejections-more";
+            more.textContent = "+" + chips.length;
+            row.appendChild(more);
+            var moreReserve = more.offsetWidth + 6;
+
+            var fitCount = 0;
+            for (var i = 0; i < chips.length; i++) {
+              if (chips[i].offsetLeft + chips[i].offsetWidth + moreReserve <= maxW) {
+                fitCount = i + 1;
+              } else {
+                break;
+              }
+            }
+            if (fitCount === 0) {
+              fitCount = 1;
+              chips[0].classList.add("is-truncated");
+            }
+            var hiddenNames = [];
+            for (var j = fitCount; j < chips.length; j++) {
+              chips[j].hidden = true;
+              hiddenNames.push(chips[j].textContent || "");
+            }
+            if (hiddenNames.length > 0) {
+              more.textContent = "+" + hiddenNames.length;
+              more.title = hiddenNames.join(", ");
+            } else {
+              more.remove();
+            }
+          });
+        }
+        if (document.readyState === "loading") {
+          document.addEventListener("DOMContentLoaded", trimRejections);
+        } else {
+          trimRejections();
+        }
+        window.addEventListener("resize", trimRejections);
+      })();
+    </script>
   </body>
 </html>`;
 
