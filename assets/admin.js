@@ -171,7 +171,9 @@
   const d1PeriodWriteQ = document.getElementById("d1-period-write-q");
   const d1PeriodWriteRows = document.getElementById("d1-period-write-rows");
   const d1TodayReadQ = document.getElementById("d1-today-read-q");
+  const d1TodayReadRows = document.getElementById("d1-today-read-rows");
   const d1TodayWriteQ = document.getElementById("d1-today-write-q");
+  const d1TodayWriteRows = document.getElementById("d1-today-write-rows");
 
   if (!queueList || !editForm) return;
 
@@ -2189,15 +2191,15 @@
     renderTopPages(chartTrafficPagesEl, chartPagesStat, traffic.topPages || []);
   }
 
-  function applyQuotaBarStyle(cardEl, pctEl, barEl, pct) {
+  function applyQuotaBarStyle(cardEl, pctEl, barEl, pct, rawCount = 0) {
     const level = pct >= 85 ? "danger" : pct >= 60 ? "warn" : "ok";
     if (cardEl) cardEl.classList.toggle("kpi-card--alert", level === "danger");
     if (pctEl) {
-      pctEl.textContent = `${pct}%`;
+      pctEl.textContent = rawCount > 0 && pct === 0 ? "<0.01%" : `${pct}%`;
       pctEl.className = `quota-pct${level === "ok" ? "" : ` quota-pct--${level}`}`;
     }
     if (barEl) {
-      barEl.style.width = `${Math.min(100, Math.max(pct > 0 ? 1 : 0, pct))}%`;
+      barEl.style.width = `${Math.min(100, Math.max(rawCount > 0 ? 1 : 0, pct))}%`;
       barEl.className = `quota-bar-fill${level === "ok" ? "" : ` quota-bar-fill--${level}`}`;
     }
   }
@@ -2220,21 +2222,41 @@
     d1SetupNotice.hidden = true;
     d1Content.hidden = false;
 
-    const limits = d1Usage.limits || { rowsReadPerDay: 5000000, rowsWrittenPerDay: 100000 };
+    const limits = d1Usage.limits || {
+      plan: "paid",
+      rowsReadPerMonth: 25_000_000_000,
+      rowsWrittenPerMonth: 50_000_000,
+    };
+    const monthly = d1Usage.monthly || d1Usage.period || {};
     const today = d1Usage.today || {};
     const period = d1Usage.period || {};
 
-    if (d1ReadsVal) d1ReadsVal.textContent = formatCompactNumber(today.rowsRead);
-    if (d1ReadsSub) {
-      d1ReadsSub.textContent = `of ${formatCompactNumber(limits.rowsReadPerDay)} free daily limit`;
-    }
-    applyQuotaBarStyle(d1ReadsCard, d1ReadsPct, d1ReadsBar, Number(today.rowsReadPct) || 0);
+    const readLimit = Number(limits.rowsReadPerMonth) || 25_000_000_000;
+    const writeLimit = Number(limits.rowsWrittenPerMonth) || 50_000_000;
 
-    if (d1WritesVal) d1WritesVal.textContent = formatCompactNumber(today.rowsWritten);
-    if (d1WritesSub) {
-      d1WritesSub.textContent = `of ${formatCompactNumber(limits.rowsWrittenPerDay)} free daily limit`;
+    if (d1ReadsVal) d1ReadsVal.textContent = formatCompactNumber(monthly.rowsRead);
+    if (d1ReadsSub) {
+      d1ReadsSub.textContent = `of ${formatCompactNumber(readLimit)} monthly included (Workers Paid)`;
     }
-    applyQuotaBarStyle(d1WritesCard, d1WritesPct, d1WritesBar, Number(today.rowsWrittenPct) || 0);
+    applyQuotaBarStyle(
+      d1ReadsCard,
+      d1ReadsPct,
+      d1ReadsBar,
+      Number(monthly.rowsReadPct) || 0,
+      Number(monthly.rowsRead) || 0
+    );
+
+    if (d1WritesVal) d1WritesVal.textContent = formatCompactNumber(monthly.rowsWritten);
+    if (d1WritesSub) {
+      d1WritesSub.textContent = `of ${formatCompactNumber(writeLimit)} monthly included (Workers Paid)`;
+    }
+    applyQuotaBarStyle(
+      d1WritesCard,
+      d1WritesPct,
+      d1WritesBar,
+      Number(monthly.rowsWrittenPct) || 0,
+      Number(monthly.rowsWritten) || 0
+    );
 
     if (d1PeriodReadQ) d1PeriodReadQ.textContent = formatCompactNumber(period.readQueries);
     if (d1PeriodReadRows) {
@@ -2245,7 +2267,13 @@
       d1PeriodWriteRows.textContent = `${formatCompactNumber(period.rowsWritten)} rows written`;
     }
     if (d1TodayReadQ) d1TodayReadQ.textContent = formatCompactNumber(today.readQueries);
+    if (d1TodayReadRows) {
+      d1TodayReadRows.textContent = `${formatCompactNumber(today.rowsRead)} rows read today (UTC)`;
+    }
     if (d1TodayWriteQ) d1TodayWriteQ.textContent = formatCompactNumber(today.writeQueries);
+    if (d1TodayWriteRows) {
+      d1TodayWriteRows.textContent = `${formatCompactNumber(today.rowsWritten)} rows written today (UTC)`;
+    }
   }
 
   // =========================================================================

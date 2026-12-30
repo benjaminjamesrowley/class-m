@@ -29,7 +29,9 @@
       <button type="button" class="hud-btn" id="constellations-toggle" aria-expanded="false" aria-controls="constellations-drawer">
         CONSTELLATIONS
       </button>
-      <a href="/archive/" class="hud-btn">ARCHIVE</a>
+      <button type="button" class="hud-btn" id="latest-stories-toggle" aria-expanded="false" aria-controls="latest-stories-drawer">
+        LATEST STORIES
+      </button>
       <a href="/submit/" class="hud-btn hud-btn--accent">SUBMIT</a>
     </nav>
   </header>
@@ -105,6 +107,26 @@
       >
       <div id="author-filter-list" class="chip-grid chip-grid--scroll"></div>
     </div>
+  </aside>
+
+  <!-- Latest Stories Drawer -->
+  <aside id="latest-stories-drawer" class="constellations-drawer latest-stories-drawer" hidden aria-label="Latest published stories">
+    <div class="drawer-header">
+      <h2>LATEST STORIES</h2>
+      <button type="button" class="icon-btn" id="latest-stories-close-btn" aria-label="Close latest stories panel">×</button>
+    </div>
+
+    <p class="drawer-intro">
+      Every published story on {{ site.name }}, newest first. Click any story to read, or follow a genre, journal, or author link to view its constellation.
+    </p>
+
+    <div id="latest-stories-list" class="archive-list latest-stories-list" aria-label="Published stories"></div>
+
+    <nav id="latest-stories-pagination" class="archive-pagination latest-stories-pagination" aria-label="Latest stories pagination" hidden>
+      <button type="button" class="hud-btn hud-btn--tiny" id="latest-stories-prev">← NEWER</button>
+      <span class="form-hint" id="latest-stories-page-info"></span>
+      <button type="button" class="hud-btn hud-btn--tiny" id="latest-stories-next">OLDER →</button>
+    </nav>
   </aside>
 
   {% if starfieldNotice.enabled %}

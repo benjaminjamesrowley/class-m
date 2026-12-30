@@ -1,2 +1,2 @@
-<!-- Edit this file to display a notice on the starfield. Leave empty (or only comments) to hide it. -->
-**CLASS-M is currently in beta.** If you spot any bugs or issues, please let us know at [admin@class-m-lit.com](mailto:admin@class-m-lit.com).
+<!-- If this file is empty (or comments only), no notice is displayed -->
+**CLASS-M is currently in beta mode.** If you spot any bugs or issues, please let us know at [admin@class-m-lit.com](mailto:admin@class-m-lit.com).

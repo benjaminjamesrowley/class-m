@@ -74,6 +74,40 @@ function isUniqueConstraintError(err) {
   return /UNIQUE constraint failed/i.test(msg);
 }
 
+async function generateUniqueStorySlug(env, title, submissionId, excludeId = "") {
+  const baseSlug = slugify(title) || `star-${submissionId.slice(0, 8)}`;
+
+  const isTaken = async (candidate) => {
+    const row = excludeId
+      ? await env.DB.prepare(
+          `SELECT id FROM submissions
+           WHERE slug = ? AND id != ? AND status IN ('pending_payment', 'paid', 'published', 'delisted')
+           LIMIT 1`
+        )
+          .bind(candidate, excludeId)
+          .first()
+      : await env.DB.prepare(
+          `SELECT id FROM submissions
+           WHERE slug = ? AND status IN ('pending_payment', 'paid', 'published', 'delisted')
+           LIMIT 1`
+        )
+          .bind(candidate)
+          .first();
+    return Boolean(row);
+  };
+
+  if (!(await isTaken(baseSlug))) {
+    return baseSlug;
+  }
+
+  const shortCandidate = `${baseSlug}-${submissionId.slice(0, 4)}`;
+  if (!(await isTaken(shortCandidate))) {
+    return shortCandidate;
+  }
+
+  return `${baseSlug}-${submissionId.slice(0, 8)}`;
+}
+
 async function readJsonWithSizeLimit(request, maxBytes) {
   const contentLengthHeader = request.headers.get("Content-Length");
   if (contentLengthHeader !== null) {
@@ -399,10 +433,15 @@ export async function handleCreateCheckout(request, env, { fetchImpl = fetch, no
           );
         }
 
+        const nextSlug =
+          String(existing.title || "").trim() === title
+            ? existing.slug
+            : await generateUniqueStorySlug(env, title, existing.id, existing.id);
+
         const promoUpdate = await env.DB.prepare(
           `UPDATE submissions
            SET status = 'paid',
-               title = ?, author_name = ?, email = ?, author_bio = ?, author_website = ?,
+               title = ?, slug = ?, author_name = ?, email = ?, author_bio = ?, author_website = ?,
                genres_json = ?, rejected_by_json = ?, suggested_publications_json = ?,
                word_count = ?, markdown = ?, referral_source = ?, referral_detail = ?,
                promo_code = ?, stripe_session_id = ?, payment_status_detail = 'promo',
@@ -414,6 +453,7 @@ export async function handleCreateCheckout(request, env, { fetchImpl = fetch, no
         )
           .bind(
             title,
+            nextSlug,
             authorName,
             email,
             authorBio,
@@ -483,11 +523,16 @@ export async function handleCreateCheckout(request, env, { fetchImpl = fetch, no
       });
 
       if (prep.outcome === "reuse_session" || prep.outcome === "created_session") {
-        // Persist ALL latest edits (including corrected email!) while still pending_payment
+        // Persist ALL latest edits (including corrected email and updated slug if title changed!) while still pending_payment
         try {
+          const nextSlug =
+            String(existing.title || "").trim() === title
+              ? existing.slug
+              : await generateUniqueStorySlug(env, title, existing.id, existing.id);
+
           await env.DB.prepare(
             `UPDATE submissions
-             SET title = ?, author_name = ?, email = ?, author_bio = ?, author_website = ?,
+             SET title = ?, slug = ?, author_name = ?, email = ?, author_bio = ?, author_website = ?,
                  genres_json = ?, rejected_by_json = ?, suggested_publications_json = ?,
                  word_count = ?, markdown = ?, referral_source = ?, referral_detail = ?,
                  submission_fingerprint = ?,
@@ -497,6 +542,7 @@ export async function handleCreateCheckout(request, env, { fetchImpl = fetch, no
           )
             .bind(
               title,
+              nextSlug,
               authorName,
               email,
               authorBio,
@@ -534,8 +580,7 @@ export async function handleCreateCheckout(request, env, { fetchImpl = fetch, no
 
   // 2. Brand-new submission
   const submissionId = crypto.randomUUID();
-  const baseSlug = slugify(title) || `star-${submissionId.slice(0, 8)}`;
-  const slug = `${baseSlug}-${submissionId.slice(0, 4)}`;
+  const slug = await generateUniqueStorySlug(env, title, submissionId);
 
   const existingAuthor = await env.DB.prepare(
     "SELECT author_id FROM submissions WHERE email = ? ORDER BY created_at DESC LIMIT 1"

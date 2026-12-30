@@ -5,9 +5,10 @@
 const CLOUDFLARE_GRAPHQL_URL = "https://api.cloudflare.com/client/v4/graphql";
 const DEFAULT_SITE_HOST = "class-m-lit.com";
 
-export const D1_FREE_LIMITS = {
-  rowsReadPerDay: 5_000_000,
-  rowsWrittenPerDay: 100_000,
+export const D1_PAID_LIMITS = {
+  plan: "paid",
+  rowsReadPerMonth: 25_000_000_000,
+  rowsWrittenPerMonth: 50_000_000,
 };
 
 function formatUtcDate(date) {
@@ -26,7 +27,13 @@ function clampDateRangeToRetention(fromDateStr, toDateStr, maxDays = 30) {
   if (start < earliestStr) start = earliestStr;
   if (start > end) start = end;
 
-  return { start, end, todayStr, clamped: Boolean(fromDateStr && fromDateStr < earliestStr) };
+  return {
+    start,
+    end,
+    earliestStr,
+    todayStr,
+    clamped: Boolean(fromDateStr && fromDateStr < earliestStr),
+  };
 }
 
 function resolveSiteHost(env) {
@@ -91,13 +98,15 @@ async function fetchD1Usage(token, accountId, databaseId, { fromDate, toDate }) 
     return {
       configured: false,
       reason: "Missing CF_ACCOUNT_ID variable.",
-      limits: D1_FREE_LIMITS,
+      limits: D1_PAID_LIMITS,
     };
   }
 
   const range = clampDateRangeToRetention(fromDate, toDate, 30);
-  const queryStart = range.start <= range.todayStr ? range.start : range.todayStr;
-  const queryEnd = range.end >= range.todayStr ? range.end : range.todayStr;
+  // Always query the full 30-day retention window (at most 31 daily buckets) so
+  // rolling 30-day usage vs. monthly Workers Paid allowances stays accurate regardless of filter.
+  const queryStart = range.earliestStr;
+  const queryEnd = range.todayStr;
 
   const query = `
     query D1Usage($accountTag: String!, $start: Date!, $end: Date!, $dbId: String!) {
@@ -142,6 +151,15 @@ async function fetchD1Usage(token, accountId, databaseId, { fromDate, toDate }) 
       rowsWritten: 0,
     };
 
+    const monthly = {
+      from: range.earliestStr,
+      to: range.todayStr,
+      readQueries: 0,
+      writeQueries: 0,
+      rowsRead: 0,
+      rowsWritten: 0,
+    };
+
     const days = [];
     let periodReadQueries = 0;
     let periodWriteQueries = 0;
@@ -155,6 +173,11 @@ async function fetchD1Usage(token, accountId, databaseId, { fromDate, toDate }) 
       const writeQueries = Number(sum.writeQueries) || 0;
       const rowsRead = Number(sum.rowsRead) || 0;
       const rowsWritten = Number(sum.rowsWritten) || 0;
+
+      monthly.readQueries += readQueries;
+      monthly.writeQueries += writeQueries;
+      monthly.rowsRead += rowsRead;
+      monthly.rowsWritten += rowsWritten;
 
       if (date === range.todayStr) {
         today.readQueries += readQueries;
@@ -175,15 +198,19 @@ async function fetchD1Usage(token, accountId, databaseId, { fromDate, toDate }) 
     return {
       configured: true,
       databaseId: databaseId || "",
-      limits: D1_FREE_LIMITS,
-      today: {
-        ...today,
-        rowsReadPct: Math.min(100, Math.round((today.rowsRead / D1_FREE_LIMITS.rowsReadPerDay) * 1000) / 10),
+      limits: D1_PAID_LIMITS,
+      monthly: {
+        ...monthly,
+        rowsReadPct: Math.min(
+          100,
+          Math.round((monthly.rowsRead / D1_PAID_LIMITS.rowsReadPerMonth) * 10000) / 100
+        ),
         rowsWrittenPct: Math.min(
           100,
-          Math.round((today.rowsWritten / D1_FREE_LIMITS.rowsWrittenPerDay) * 1000) / 10
+          Math.round((monthly.rowsWritten / D1_PAID_LIMITS.rowsWrittenPerMonth) * 10000) / 100
         ),
       },
+      today,
       period: {
         from: range.start,
         to: range.end,
@@ -199,7 +226,7 @@ async function fetchD1Usage(token, accountId, databaseId, { fromDate, toDate }) 
     return {
       configured: true,
       error: err instanceof Error ? err.message : String(err),
-      limits: D1_FREE_LIMITS,
+      limits: D1_PAID_LIMITS,
     };
   }
 }
@@ -430,8 +457,8 @@ export async function fetchCloudflareInsights(env, { fromDate, toDate } = {}) {
       d1Usage: {
         configured: false,
         reason:
-          "Add a read-only CF_ANALYTICS_TOKEN secret (Account Analytics: Read) to monitor live Cloudflare D1 rows read/written against your daily limits.",
-        limits: D1_FREE_LIMITS,
+          "Add a read-only CF_ANALYTICS_TOKEN secret (Account Analytics: Read) to monitor live Cloudflare D1 rows read/written against your monthly Workers Paid allowance.",
+        limits: D1_PAID_LIMITS,
       },
     };
   }

@@ -9,7 +9,7 @@
 //    PoPs refresh automatically within 60s (catalog) to 300s (individual pages).
 // 4. Short caching of 404 misses (60s) prevents crawlers from hammering D1.
 
-const SHELL_REVISION = "s3";
+const SHELL_REVISION = "s4";
 
 export const CACHE_POLICIES = {
   catalog: {

@@ -12,6 +12,14 @@
   const constellationsToggle = document.getElementById("constellations-toggle");
   const constellationsDrawer = document.getElementById("constellations-drawer");
   const drawerCloseBtn = document.getElementById("drawer-close-btn");
+  const latestStoriesToggle = document.getElementById("latest-stories-toggle");
+  const latestStoriesDrawer = document.getElementById("latest-stories-drawer");
+  const latestStoriesCloseBtn = document.getElementById("latest-stories-close-btn");
+  const latestStoriesList = document.getElementById("latest-stories-list");
+  const latestStoriesPagination = document.getElementById("latest-stories-pagination");
+  const latestStoriesPrev = document.getElementById("latest-stories-prev");
+  const latestStoriesNext = document.getElementById("latest-stories-next");
+  const latestStoriesPageInfo = document.getElementById("latest-stories-page-info");
   const zoomInBtn = document.getElementById("zoom-in-btn");
   const zoomOutBtn = document.getElementById("zoom-out-btn");
   const welcomeOpenBtn = document.getElementById("welcome-open-btn");
@@ -108,6 +116,9 @@
   let cachedMatchingStories = [];
   let drawerDirty = true;
   let drawerListenersWired = false;
+  let latestStoriesDirty = true;
+  let latestStoriesPage = 1;
+  const LATEST_STORIES_PAGE_SIZE = 25;
   let renderLoopActive = false;
   let initialBatchPrefetched = false;
   let publicationNotes = {};
@@ -892,6 +903,219 @@
       }
     }
     updateConstellationUI();
+  }
+
+  // =========================================================================
+  // LATEST STORIES SIDE DRAWER
+  // =========================================================================
+  function closeConstellationsDrawer() {
+    if (!constellationsDrawer) return;
+    constellationsDrawer.hidden = true;
+    if (constellationsToggle) constellationsToggle.setAttribute("aria-expanded", "false");
+  }
+
+  function closeLatestStoriesDrawer() {
+    if (!latestStoriesDrawer) return;
+    latestStoriesDrawer.hidden = true;
+    if (latestStoriesToggle) {
+      latestStoriesToggle.setAttribute("aria-expanded", "false");
+      latestStoriesToggle.classList.remove("is-active");
+    }
+  }
+
+  function trimSingleRowPublications(container) {
+    if (!container) return;
+    container.querySelectorAll(".archive-card-rejections").forEach((row) => {
+      const chips = Array.from(row.querySelectorAll(".tag-chip--venue"));
+      if (!chips.length) return;
+      const oldMore = row.querySelector(".rejections-more");
+      if (oldMore) oldMore.remove();
+      chips.forEach((c) => {
+        c.hidden = false;
+        c.classList.remove("is-truncated");
+      });
+
+      const maxW = row.clientWidth;
+      if (maxW <= 0) return;
+
+      const last = chips[chips.length - 1];
+      if (last.offsetLeft + last.offsetWidth <= maxW) return;
+
+      const more = document.createElement("span");
+      more.className = "rejections-more";
+      more.textContent = `+${chips.length}`;
+      row.appendChild(more);
+      const moreReserve = more.offsetWidth + 6;
+
+      let fitCount = 0;
+      for (let i = 0; i < chips.length; i++) {
+        if (chips[i].offsetLeft + chips[i].offsetWidth + moreReserve <= maxW) {
+          fitCount = i + 1;
+        } else {
+          break;
+        }
+      }
+
+      if (fitCount === 0) {
+        fitCount = 1;
+        chips[0].classList.add("is-truncated");
+      }
+
+      const hiddenNames = [];
+      for (let j = fitCount; j < chips.length; j++) {
+        chips[j].hidden = true;
+        hiddenNames.push(chips[j].textContent || "");
+      }
+
+      if (hiddenNames.length > 0) {
+        more.textContent = `+${hiddenNames.length}`;
+        more.title = hiddenNames.join(", ");
+      } else {
+        more.remove();
+      }
+    });
+  }
+
+  function renderLatestStoriesDrawer() {
+    if (!latestStoriesList) return;
+    latestStoriesDirty = false;
+    latestStoriesList.replaceChildren();
+
+    const total = stories.length;
+    if (!total) {
+      const empty = document.createElement("p");
+      empty.className = "form-hint";
+      empty.textContent = "No stories have been published yet.";
+      latestStoriesList.appendChild(empty);
+      if (latestStoriesPagination) latestStoriesPagination.hidden = true;
+      return;
+    }
+
+    const totalPages = Math.max(1, Math.ceil(total / LATEST_STORIES_PAGE_SIZE));
+    latestStoriesPage = Math.max(1, Math.min(latestStoriesPage, totalPages));
+    const startIdx = (latestStoriesPage - 1) * LATEST_STORIES_PAGE_SIZE;
+    const pageStories = stories.slice(startIdx, startIdx + LATEST_STORIES_PAGE_SIZE);
+
+    const frag = document.createDocumentFragment();
+    for (const story of pageStories) {
+      const card = document.createElement("article");
+      card.className = "archive-card";
+
+      const titleEl = document.createElement("h3");
+      titleEl.className = "archive-card-title";
+      const titleLink = document.createElement("a");
+      titleLink.href = story.url;
+      titleLink.textContent = story.title;
+      titleLink.addEventListener("pointerenter", () => prefetchSingleStory(story.slug));
+      titleLink.addEventListener("pointerdown", () => prefetchSingleStory(story.slug));
+      titleLink.addEventListener("click", (event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        closeLatestStoriesDrawer();
+        openStoryOverlay(story);
+      });
+      titleEl.appendChild(titleLink);
+      card.appendChild(titleEl);
+
+      const metaEl = document.createElement("div");
+      metaEl.className = "archive-card-meta";
+      const authorBtn = document.createElement("button");
+      authorBtn.type = "button";
+      authorBtn.className = "meta-author-link";
+      authorBtn.textContent = story.authorName;
+      authorBtn.addEventListener("click", () => {
+        closeLatestStoriesDrawer();
+        applyFilter({ genres: [], venues: [], author: story.authorId });
+      });
+      metaEl.appendChild(authorBtn);
+
+      const dateFormatted = story.dateFormatted || formatDisplayDateClient(story.dateIso);
+      if (dateFormatted) {
+        story.dateFormatted = dateFormatted;
+        const dot1 = document.createElement("span");
+        dot1.textContent = "·";
+        const timeEl = document.createElement("time");
+        timeEl.dateTime = story.dateIso || "";
+        timeEl.textContent = dateFormatted;
+        metaEl.appendChild(dot1);
+        metaEl.appendChild(timeEl);
+      }
+
+      const dot2 = document.createElement("span");
+      dot2.textContent = "·";
+      const wordsEl = document.createElement("span");
+      wordsEl.textContent = `${story.wordCount} words (${story.readMinutes}-min read)`;
+      metaEl.appendChild(dot2);
+      metaEl.appendChild(wordsEl);
+      card.appendChild(metaEl);
+
+      if (story.genres && story.genres.length) {
+        const tagsEl = document.createElement("div");
+        tagsEl.className = "archive-card-tags";
+        story.genres.forEach((genre, i) => {
+          const gSlug = story.genreSlugs[i];
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "tag-chip tag-chip--genre";
+          btn.textContent = genre;
+          btn.addEventListener("click", () => {
+            closeLatestStoriesDrawer();
+            applyFilter({ genres: [gSlug], venues: [], author: "" });
+          });
+          tagsEl.appendChild(btn);
+        });
+        card.appendChild(tagsEl);
+      }
+
+      if (story.rejectedBy && story.rejectedBy.length) {
+        const rejEl = document.createElement("div");
+        rejEl.className = "archive-card-rejections";
+        const label = document.createElement("span");
+        label.className = "rejections-label";
+        label.textContent = "REJECTED BY:";
+        rejEl.appendChild(label);
+
+        story.rejectedBy.forEach((venue, i) => {
+          const vSlug = story.rejectedBySlugs[i];
+          const noteEntry = publicationNotes[vSlug];
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "tag-chip tag-chip--venue";
+          if (noteEntry && noteEntry.note) {
+            btn.title = noteEntry.note;
+            btn.textContent = `${venue} ⓘ`;
+          } else {
+            btn.textContent = venue;
+          }
+          btn.addEventListener("click", () => {
+            closeLatestStoriesDrawer();
+            applyFilter({ genres: [], venues: [vSlug], author: "" });
+          });
+          rejEl.appendChild(btn);
+        });
+        card.appendChild(rejEl);
+      }
+
+      frag.appendChild(card);
+    }
+
+    latestStoriesList.appendChild(frag);
+
+    if (latestStoriesPagination) {
+      if (totalPages > 1) {
+        latestStoriesPagination.hidden = false;
+        if (latestStoriesPageInfo) {
+          latestStoriesPageInfo.textContent = `PAGE ${latestStoriesPage} OF ${totalPages}`;
+        }
+        if (latestStoriesPrev) latestStoriesPrev.disabled = latestStoriesPage <= 1;
+        if (latestStoriesNext) latestStoriesNext.disabled = latestStoriesPage >= totalPages;
+      } else {
+        latestStoriesPagination.hidden = true;
+      }
+    }
+
+    trimSingleRowPublications(latestStoriesList);
+    window.requestAnimationFrame(() => trimSingleRowPublications(latestStoriesList));
   }
 
   // =========================================================================
@@ -2058,9 +2282,10 @@
         closeWelcomeModal();
       } else if (!overlay.hidden) {
         closeStoryOverlay();
+      } else if (latestStoriesDrawer && !latestStoriesDrawer.hidden) {
+        closeLatestStoriesDrawer();
       } else if (!constellationsDrawer.hidden) {
-        constellationsDrawer.hidden = true;
-        constellationsToggle.setAttribute("aria-expanded", "false");
+        closeConstellationsDrawer();
       }
       return;
     }
@@ -2091,6 +2316,7 @@
   // HUD Button actions
   constellationsToggle.addEventListener("click", async () => {
     const opening = constellationsDrawer.hidden;
+    if (opening) closeLatestStoriesDrawer();
     constellationsDrawer.hidden = !opening;
     constellationsToggle.setAttribute("aria-expanded", String(opening));
     if (opening) {
@@ -2104,9 +2330,51 @@
   });
 
   drawerCloseBtn.addEventListener("click", () => {
-    constellationsDrawer.hidden = true;
-    constellationsToggle.setAttribute("aria-expanded", "false");
+    closeConstellationsDrawer();
   });
+
+  if (latestStoriesToggle && latestStoriesDrawer) {
+    latestStoriesToggle.addEventListener("click", async () => {
+      const opening = latestStoriesDrawer.hidden;
+      if (opening) closeConstellationsDrawer();
+      latestStoriesDrawer.hidden = !opening;
+      latestStoriesToggle.setAttribute("aria-expanded", String(opening));
+      latestStoriesToggle.classList.toggle("is-active", opening);
+      if (opening) {
+        await ensureCatalogLoaded();
+        if (latestStoriesDirty) {
+          renderLatestStoriesDrawer();
+        } else {
+          trimSingleRowPublications(latestStoriesList);
+        }
+      }
+    });
+  }
+
+  if (latestStoriesCloseBtn) {
+    latestStoriesCloseBtn.addEventListener("click", () => {
+      closeLatestStoriesDrawer();
+    });
+  }
+
+  if (latestStoriesPrev) {
+    latestStoriesPrev.addEventListener("click", () => {
+      if (latestStoriesPage <= 1) return;
+      latestStoriesPage -= 1;
+      renderLatestStoriesDrawer();
+      if (latestStoriesDrawer) latestStoriesDrawer.scrollTop = 0;
+    });
+  }
+
+  if (latestStoriesNext) {
+    latestStoriesNext.addEventListener("click", () => {
+      const totalPages = Math.max(1, Math.ceil(stories.length / LATEST_STORIES_PAGE_SIZE));
+      if (latestStoriesPage >= totalPages) return;
+      latestStoriesPage += 1;
+      renderLatestStoriesDrawer();
+      if (latestStoriesDrawer) latestStoriesDrawer.scrollTop = 0;
+    });
+  }
 
   constellationClearBtn.addEventListener("click", () => {
     applyFilter({ genres: [], venues: [], venueMode: "all", author: "" }, { autoFocus: false });
@@ -2114,6 +2382,8 @@
 
   brandReset.addEventListener("click", (event) => {
     event.preventDefault();
+    closeConstellationsDrawer();
+    closeLatestStoriesDrawer();
     closeStoryOverlay({ pushHistory: false });
     applyFilter({ genres: [], venues: [], venueMode: "all", author: "" }, { autoFocus: false });
   });
@@ -2237,9 +2507,13 @@
         stories = decoded.stories;
         publicationNotes = decoded.publicationNotes;
         catalogLoaded = true;
+        latestStoriesDirty = true;
         if (starCountEl) starCountEl.textContent = String(stories.length);
         buildSectorSlots();
         populateDrawerFilters();
+        if (latestStoriesDrawer && !latestStoriesDrawer.hidden) {
+          renderLatestStoriesDrawer();
+        }
         return stories;
       })
       .catch((err) => {
@@ -2253,7 +2527,12 @@
 
   async function init() {
     resizeCanvas();
-    window.addEventListener("resize", resizeCanvas);
+    window.addEventListener("resize", () => {
+      resizeCanvas();
+      if (latestStoriesDrawer && !latestStoriesDrawer.hidden) {
+        trimSingleRowPublications(latestStoriesList);
+      }
+    });
 
     parseQueryParamsIntoFilter();
 
